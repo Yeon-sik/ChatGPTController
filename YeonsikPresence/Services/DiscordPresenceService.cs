@@ -45,6 +45,43 @@ public sealed class DiscordPresenceService : IDisposable
         catch (Exception ex) { _logger.Error("Discord connection/apply failed", ex); SetStatus(PresenceStatus.ConnectionFailed); return false; }
     }
 
+    public bool UpdateContent(string details, string state)
+    {
+        if (_disposed || _settings is null)
+        {
+            return false;
+        }
+
+        if (string.Equals(_settings.Details, details, StringComparison.Ordinal) &&
+            string.Equals(_settings.State, state, StringComparison.Ordinal))
+        {
+            return Status == PresenceStatus.PresenceActive;
+        }
+
+        _settings.Details = details;
+        _settings.State = state;
+
+        if (_client is null ||
+            !_initialized ||
+            Status != PresenceStatus.PresenceActive)
+        {
+            return false;
+        }
+
+        try
+        {
+            _client.SetPresence(CreatePresence(_settings));
+            _logger.Info("Presence content updated.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Discord presence update failed", ex);
+            SetStatus(PresenceStatus.ConnectionFailed);
+            return false;
+        }
+    }
+
     public void Retry()
     {
         if (_disposed || _settings is null || Status == PresenceStatus.PresenceActive) return;

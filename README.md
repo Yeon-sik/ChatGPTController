@@ -1,15 +1,39 @@
 # Yeonsik Presence
 
-Windows 10/11 x64용 개인 Discord Rich Presence 도구입니다. Discord 데스크톱 클라이언트의 **로컬 RPC**만 사용하며, Discord 로그인·OAuth·봇·웹 서버·토큰·사용자 데이터 수집·텔레메트리는 포함하지 않습니다.
+Windows 10/11 x64용 개인 Codex 관제탑 겸 Discord Rich Presence 도구입니다.
+
+- **관제탑**: 설치된 Codex CLI의 공식 App Server(stdio JSON-RPC)와 지원되는 Cloud CLI 결과를 읽기 전용으로 표시합니다.
+- **디스코드 송신**: 기존 Discord 데스크톱 클라이언트의 로컬 RPC로 진행 작업 수와 계정 한도를 자동 표시합니다.
+
+관제탑 연결에 실패해도 Discord 연결 자체는 유지되며, 확인할 수 없는 동적 값은 `—`로 표시해 추정값을 송신하지 않습니다.
 
 ## 실행
 
-1. Discord 데스크톱 앱을 실행합니다.
-2. `YeonsikPresence.exe`를 실행합니다.
-3. 처음 실행 시 열린 설정 창에서 Discord Application ID를 입력하고 저장합니다.
-4. 설정은 `%LocalAppData%\YeonsikPresence\settings.json`, 로그는 `%LocalAppData%\YeonsikPresence\logs\app.log`에 저장됩니다. Application ID 전체나 토큰은 로그에 기록하지 않습니다.
+1. Codex 관제탑을 사용하려면 Codex CLI를 설치하고 로그인합니다.
+2. Discord 송신을 사용하려면 Discord 데스크톱 앱을 실행합니다.
+3. `YeonsikPresence.exe`를 실행합니다. 첫 화면은 **관제탑**, 두 번째 탭은 **디스코드 송신**입니다.
+4. Discord를 처음 설정할 때 Application ID를 입력하고 저장합니다.
+5. 설정은 `%LocalAppData%\YeonsikPresence\settings.json`, 로그는 `%LocalAppData%\YeonsikPresence\logs\app.log`에 저장됩니다. Application ID 전체, 인증 토큰, 원문 프롬프트는 로그에 기록하지 않습니다.
+6. 필요하면 설정의 **Windows 시작 시 자동 실행**을 켭니다. 현재 실행 파일 경로가 사용자 계정의 시작 프로그램에 등록되며, Windows 로그인 후 최소 모드로 시작합니다.
 
-Discord가 꺼져 있어도 앱은 계속 실행되며 5초마다 같은 RPC 클라이언트로 재연결을 시도합니다. 트레이 메뉴에서 Show, Apply Presence, Stop Presence, Settings, Exit를 쓸 수 있습니다. 창 최소화는 트레이로 숨기고, X와 Exit는 Presence를 지운 뒤 프로세스를 종료합니다.
+Discord가 꺼져 있어도 앱은 계속 실행되며 5초마다 같은 RPC 클라이언트로 재연결을 시도합니다. 메인 창을 최소화하거나 **최소 모드**를 누르면 항상 위에 표시되는 작은 창으로 전환되어 `진행 작업 수`, `CLI Codex 남은 한도 + 게이지`, `초기화까지 남은 시간`만 보여줍니다. 작은 창의 **전체 보기**와 **트레이**로 표시 방식을 바꿀 수 있습니다. 트레이 메뉴에서도 Show, 최소 모드, Apply Presence, Stop Presence, Settings, Exit를 쓸 수 있으며, 메인 창의 X와 Exit는 Presence를 지운 뒤 프로세스를 종료합니다.
+
+## 관제탑 데이터 경계
+
+- 로컬 목록은 시작 시 최신 대화형 채팅 1건만 표시한 뒤, 새로 생성되거나 다시 활동한 채팅을 ID 기준으로 한 번씩 자동 추가합니다. 최신 20건만 가볍게 탐색하고 화면에는 최대 10개를 유지하므로 전체 히스토리와 하위 에이전트 세션을 순회하지 않습니다.
+- 작업 상태는 `전체 → 진행·실행/최근 활동 → 대기·입력 필요 → 대기·승인 필요 → 종료·완료 → 문제·실패 → 기타·상태 불명` 순서의 버튼으로 필터링하며, 선택 상태와 작업 행의 상태 색상을 구분해 표시합니다.
+- 이 앱이 연 App Server 연결에서 상태 이벤트를 받은 작업만 **Live**입니다.
+- Codex 데스크톱이 소유한 채팅은 별도 App Server 연결에 실시간 이벤트가 전달되지 않을 수 있습니다. 이 경우 최근 60초 안에 채팅의 rollout 파일 수정 시각 또는 공식 `updatedAt`이 갱신되면 **Observed / 최근 활동**으로 표시합니다. rollout 파일 내용은 읽지 않습니다.
+- 새 App Server에서 `notLoaded`로 보이는 저장 작업은 완료나 대기로 추정하지 않고 **Persisted / 상태 불명**으로 표시합니다.
+- Cloud 작업은 현재 CLI가 `codex cloud list --json`을 지원할 때만 표시합니다.
+- 토큰, 예산, 사용량 정보가 공식 응답에 없으면 `0`으로 추정하지 않고 **정보 없음**으로 표시합니다.
+- 초기화권은 App Server 응답을 우선 사용하고, 상세 목록이 없으면 Codex `auth.json`의 현재 ChatGPT 인증으로 조회 전용 `GET /backend-api/wham/rate-limit-reset-credits`를 호출해 `available_count`, 상태, 제목, 지급 시각, 정확한 만료 시각을 보강합니다. access/refresh token, cookie, 계정·credit 고유 ID는 화면·모델·로그에 저장하지 않습니다.
+- 위 상세 경로는 ChatGPT 내부 backend 경로이므로 변경되거나 실패할 수 있습니다. 실패해도 작업 목록과 기존 Rate Limit은 유지하고 진단/사용량 화면에 상세 조회 상태만 표시합니다.
+- Rate Limit 화면, 최소 모드, Discord Presence의 한도는 모두 설치된 **Codex CLI에 로그인된 계정**의 기본 버킷(`codex`)으로 고정합니다. Chrome 프로필·쿠키·웹 로그인 계정은 읽지 않으며, 모델별 보조 버킷도 한도 표시에서 제외합니다. `account/usage/read`의 토큰 통계는 계정 전체 집계이므로 서브에이전트 사용분만 따로 빼서 계산하지 않습니다.
+- 일반 ChatGPT 대화와 예약 작업은 공식 외부 조회 수단이 확인되지 않아 읽지 않습니다.
+- 설치된 CLI 버전이 `account/usage/read`를 지원하지 않으면 해당 통계만 사용 불가로 표시하며, 작업 목록과 rate limit은 계속 갱신합니다.
+
+새 로컬 채팅 탐색은 5초 주기로 수행하고, 현재 App Server 연결에서 `thread/started` 같은 이벤트를 받으면 즉시 재조회를 예약합니다. 계정·사용량·Cloud 전체 갱신은 30초 주기 및 수동 새로고침으로 수행합니다. 로컬 연결, 인증, Cloud 지원 여부, JSON-RPC 오류와 stderr 요약은 **진단** 탭에서 확인할 수 있습니다.
 
 ## Discord Developer Portal 설정
 
@@ -20,7 +44,7 @@ Discord가 꺼져 있어도 앱은 계속 실행되며 5초마다 같은 RPC 클
 5. 기본 키는 `chatgpt`, `yeonsik`입니다. Discord Portal에서 키가 소문자로 정규화될 수 있으므로 코드와 설정에서도 소문자를 사용하세요.
 6. Discord 데스크톱 앱을 실행하고 본 앱에 ID를 저장합니다.
 
-기본 Presence는 Details `Playing with ChatGPT`, State `Building the next system`, 큰 이미지 `chatgpt`, 작은 이미지 `yeonsik`, 경과 시간 활성화입니다. 버튼은 label과 http(s) URL이 모두 유효할 때만 적용됩니다.
+실행 중 Presence는 Details `진행 N`, State `한도 N% 남음 · 남은 시간 후 초기화`를 사용합니다. 큰 이미지 `chatgpt`, 작은 이미지 `yeonsik`, 경과 시간 설정과 유효한 http(s) URL 버튼은 기존 설정을 유지합니다.
 
 ## 문제 해결
 
@@ -30,6 +54,9 @@ Discord가 꺼져 있어도 앱은 계속 실행되며 5초마다 같은 RPC 클
 - **관리자 권한 문제**: Discord와 이 앱은 같은 권한 수준으로 실행하세요. Discord만 관리자 권한이면 일반 권한 앱의 RPC 접근이 막힐 수 있습니다.
 - **표시가 잠시 캐시됨**: Discord 클라이언트 표시 반영에 시간이 걸릴 수 있습니다. Stop/Apply로 다시 적용할 수 있습니다.
 - **두 번째 실행이 종료됨**: 의도된 단일 인스턴스 동작입니다. 기존 창 또는 트레이 아이콘을 사용하세요.
+- **관제탑에 Codex CLI 없음**: `codex --version`과 PATH를 확인합니다. Windows npm 설치의 `codex.cmd`도 자동 탐지합니다.
+- **관제탑 인증 필요**: 터미널에서 Codex CLI 로그인을 완료한 뒤 **수동 새로고침**을 누릅니다.
+- **Cloud 기능 미지원**: 현재 CLI의 `codex cloud list --help` 지원 여부를 확인합니다. 미지원이어도 로컬 관제탑과 Discord 기능은 정상 동작합니다.
 
 강제 종료나 PC 전원 차단까지 Ghost Presence 제거를 보장하지는 않습니다. 정상적인 종료 경로에서는 Presence를 명시적으로 지웁니다.
 
@@ -41,5 +68,7 @@ dotnet build .\YeonsikPresence\YeonsikPresence.csproj -c Release
 dotnet run --project .\YeonsikPresence.Tests\YeonsikPresence.Tests.csproj -c Release
 .\publish.ps1
 ```
+
+실행 중인 `YeonsikPresence.exe`가 기본 Release 출력 파일을 잠그고 있다면 앱을 정상 종료하거나, 검증용으로 별도 `OutDir`을 지정합니다.
 
 최종 단일 실행 파일은 `dist\YeonsikPresence.exe`입니다. 바탕화면에는 이 파일 하나만 복사하면 됩니다.

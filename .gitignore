@@ -3,6 +3,7 @@
 .vs/
 dist/
 dist-fixed*/
+.test-output/
 *.user
 *.suo
 *.log
