@@ -1,4 +1,4 @@
-namespace YeonsikPresence.Models;
+﻿namespace YeonsikPresence.Models;
 
 public sealed class PresenceSettings
 {
@@ -14,6 +14,7 @@ public sealed class PresenceSettings
     public string Button1Url { get; set; } = string.Empty;
     public string Button2Label { get; set; } = string.Empty;
     public string Button2Url { get; set; } = string.Empty;
+    public bool StartWithWindows { get; set; }
 
     public PresenceSettings Clone() => (PresenceSettings)MemberwiseClone();
 }

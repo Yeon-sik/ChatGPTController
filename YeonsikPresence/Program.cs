@@ -5,7 +5,7 @@ namespace YeonsikPresence;
 internal static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         using var instance = new SingleInstanceService();
         if (!instance.IsFirstInstance)
@@ -15,6 +15,9 @@ internal static class Program
         }
         ApplicationConfiguration.Initialize();
         Application.ThreadException += (_, e) => MessageBox.Show("An unexpected error occurred. See the local app log for details.", "Yeonsik Presence", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        Application.Run(new MainForm());
+        var startInMinimalMode = args.Contains(
+            "--startup",
+            StringComparer.OrdinalIgnoreCase);
+        Application.Run(new MainForm(startInMinimalMode));
     }
 }
