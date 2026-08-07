@@ -6,7 +6,7 @@
   "documents": [
     {
       "key": "intro",
-      "label": "프로젝트 소개",
+      "label": "Yeonsik Presence 프로젝트 소개",
       "path": "docs/Project_Intro.md",
       "requiredSections": [
         "30초 요약",
@@ -18,7 +18,7 @@
     },
     {
       "key": "detail",
-      "label": "프로젝트 상세",
+      "label": "Yeonsik Presence 프로젝트 상세",
       "path": "docs/Project_Detail.md",
       "requiredSections": [
         "문서 목적과 범위",
