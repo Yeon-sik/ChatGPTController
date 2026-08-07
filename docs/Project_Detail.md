@@ -219,7 +219,7 @@
 | Release console harness | 실패 · 120개 중 1건 | 119개 조건과 실패 목록 수집 | 전체 회귀 통과 |
 | 실패 항목 분석 | 원인 확인 | 테스트가 `2026-08-01` 고정 만료를 기대하지만 실행일은 `2026-08-08`; 제품 로직은 미래인 `2026-08-13`을 선택 | clock 주입 후 재실행 |
 | project-docs validator | 통과 · 0 errors/0 warnings | 필수 섹션, 링크, placeholder, 비밀값과 Markdown 구조 | 실제 Notion 페이지 쓰기 |
-| Notion render-only | 통과 | Intro 5,180자와 Detail 12,820자의 렌더링·fingerprint 생성 | 원격 페이지 접근·교체·read-back |
+| Notion render-only | 통과 | 두 문서 렌더링과 source fingerprint 생성 | 원격 페이지 접근·교체·read-back |
 | live control-tower probe | 미실행 | 없음 | 실제 계정·Cloud·내부 endpoint |
 | Discord 두 번째 계정 확인 | 미실행 | 없음 | 실제 profile activity 표시 |
 | `publish.ps1` | 미실행 | 스크립트 정적 확인 | self-contained EXE 생성과 launch |

@@ -84,7 +84,7 @@
 | Release 빌드 | 통과 | 2026-08-08 | `dotnet build YeonsikPresence/YeonsikPresence.csproj -c Release`에 격리 출력 지정 · .NET SDK 10.0.203 · 경고 0, 오류 0 |
 | 콘솔 회귀 검사 | 실패 1건 | 2026-08-08 | 120개 검사 중 119개 통과, 고정 만료일 fixture 1건 실패 |
 | UI contract | 부분 확인 | 2026-08-08 | 같은 콘솔 스위트가 WinForms 구조·필터·표시를 검사했으나 시간 의존 항목 1건 실패 |
-| 문서 validation/render | 통과 | 2026-08-08 | 0 errors, 0 warnings · Intro 5,180자, Detail 12,820자 render-only |
+| 문서 validation/render | 통과 | 2026-08-08 | 0 errors, 0 warnings · 두 문서 render-only와 source fingerprint 생성 통과 |
 | 실제 Codex/Cloud 계정 | 이번 갱신에서 미실행 | 2026-08-08 | 로그인 계정·네트워크를 사용하는 live probe를 실행하지 않음 |
 | 실제 Discord 표시 | 이번 갱신에서 미실행 | 2026-08-08 | 두 번째 Discord 계정에서의 표시 확인을 수행하지 않음 |
 | win-x64 단일 파일 패키징 | 이번 갱신에서 미실행 | 2026-08-08 | `publish.ps1` 경로는 존재하지만 현재 문서 기준으로 재실행하지 않음 |
