@@ -7,6 +7,13 @@ Windows 10/11 x64용 개인 Codex 관제탑 겸 Discord Rich Presence 도구입�
 
 관제탑 연결에 실패해도 Discord 연결 자체는 유지되며, 확인할 수 없는 동적 값은 `—`로 표시해 추정값을 송신하지 않습니다.
 
+## 프로젝트 문서
+
+- [Project Intro](docs/Project_Intro.md): 문제, 사용자 가치, 핵심 기능과 현재 검증 상태
+- [Project Detail](docs/Project_Detail.md): 아키텍처, 데이터 경계, 기술 의사결정, 운영과 기술 부채
+
+Git의 두 Markdown 문서가 원본이며, Notion 페이지는 승인된 `main` revision에서 생성되는 미러입니다.
+
 ## 실행
 
 1. Codex 관제탑을 사용하려면 Codex CLI를 설치하고 로그인합니다.
