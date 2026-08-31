@@ -747,6 +747,340 @@ try
             "fleet snapshot exposes duration-classified five-hour and weekly quotas");
     }
 
+    var resetCreditSemanticRoot = Path.Combine(
+        Path.GetTempPath(),
+        $"YeonsikPresence-account-fleet-reset-credit-semantics-{Guid.NewGuid():N}");
+    try
+    {
+        var semanticRegistry = new AccountRegistry(resetCreditSemanticRoot);
+        var noCreditsProfile = semanticRegistry.CreatePendingProfile();
+        var detailNeededProfile = semanticRegistry.CreatePendingProfile();
+        var missingOfficialProfile = semanticRegistry.CreatePendingProfile();
+        var fallbackSemanticCalls = 0;
+        var semanticReader = new DelegateAccountQuotaReader(
+            (profile, cancellationToken) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var officialCredits = profile.ProfileId == noCreditsProfile.ProfileId
+                    ? new ResetCreditCollection
+                    {
+                        AvailableCount = 0,
+                        Credits = []
+                    }
+                    : profile.ProfileId == detailNeededProfile.ProfileId
+                        ? new ResetCreditCollection
+                        {
+                            AvailableCount = 2,
+                            Credits = null
+                        }
+                        : null;
+                return Task.FromResult(new AccountQuotaReadResult
+                {
+                    Account = new AccountSnapshot
+                    {
+                        Authenticated = true,
+                        AccountId = $"semantic-{profile.ProfileId:N}",
+                        Email = $"{profile.ProfileId:N}@example.com"
+                    },
+                    RateLimits = new RateLimitCollection
+                    {
+                        Fallback = new RateLimitSnapshot
+                        {
+                            LimitId = "codex",
+                            Primary = new RateLimitWindow
+                            {
+                                UsedPercent = 20,
+                                WindowDurationMins = 300
+                            }
+                        },
+                        ResetCredits = officialCredits
+                    }
+                });
+            });
+        var semanticFallbackCredits = new ResetCreditCollection
+        {
+            AvailableCount = 9,
+            Credits =
+            [
+                new ResetCreditSnapshot
+                {
+                    Status = "available",
+                    ExpiresAtUnixSeconds = windowNow.AddDays(1).ToUnixTimeSeconds()
+                },
+                new ResetCreditSnapshot
+                {
+                    Status = "available",
+                    ExpiresAtUnixSeconds = windowNow.AddDays(2).ToUnixTimeSeconds()
+                },
+                new ResetCreditSnapshot
+                {
+                    Status = "available",
+                    ExpiresAtUnixSeconds = windowNow.AddDays(3).ToUnixTimeSeconds()
+                }
+            ]
+        };
+        await using (var semanticCoordinator = new MultiAccountQuotaCoordinator(
+                         semanticRegistry,
+                         semanticReader,
+                         _ =>
+                         {
+                             Interlocked.Increment(ref fallbackSemanticCalls);
+                             return new StaticFleetResetCreditSource(
+                                 semanticFallbackCredits);
+                         },
+                         nowProvider: () => windowNow,
+                         resetCreditFallbackCacheTtl: TimeSpan.FromSeconds(30)))
+        {
+            await semanticCoordinator.RefreshAsync();
+            await semanticCoordinator.RefreshAsync();
+            var noCredits = semanticCoordinator.Current.Accounts
+                .Single(account => account.Profile.ProfileId ==
+                                   noCreditsProfile.ProfileId);
+            var detailNeeded = semanticCoordinator.Current.Accounts
+                .Single(account => account.Profile.ProfileId ==
+                                   detailNeededProfile.ProfileId);
+            var missingOfficial = semanticCoordinator.Current.Accounts
+                .Single(account => account.Profile.ProfileId ==
+                                   missingOfficialProfile.ProfileId);
+            Check(
+                noCredits.ResetCredits?.AvailableCount == 0 &&
+                noCredits.ResetCredits.Credits?.Count == 0 &&
+                noCredits.ResetCreditSource ==
+                    ResetCreditDataSource.OfficialAppServer &&
+                fallbackSemanticCalls == 2,
+                "official zero reset credits with an empty list does not call fallback");
+            Check(
+                detailNeeded.ResetCredits?.AvailableCount == 2 &&
+                detailNeeded.ResetCredits.Credits?.Count == 2 &&
+                detailNeeded.ResetCreditSource ==
+                    ResetCreditDataSource.OfficialAppServerWithBestEffortDetails,
+                "positive official reset-credit count is enriched only when details are null");
+            Check(
+                missingOfficial.ResetCredits?.AvailableCount == 9 &&
+                missingOfficial.ResetCreditSource ==
+                    ResetCreditDataSource.BestEffortBackend,
+                "missing official reset-credit response uses best-effort fallback");
+        }
+    }
+    finally
+    {
+        if (Directory.Exists(resetCreditSemanticRoot))
+        {
+            Directory.Delete(resetCreditSemanticRoot, recursive: true);
+        }
+    }
+
+    var timeoutRegistryRoot = Path.Combine(
+        Path.GetTempPath(),
+        $"YeonsikPresence-account-fleet-timeout-{Guid.NewGuid():N}");
+    try
+    {
+        var timeoutRegistry = new AccountRegistry(timeoutRegistryRoot);
+        var slowProfile = timeoutRegistry.CreatePendingProfile();
+        var healthyProfileOne = timeoutRegistry.CreatePendingProfile();
+        var healthyProfileTwo = timeoutRegistry.CreatePendingProfile();
+        var timeoutPhase = 0;
+        var activeTimeoutReads = 0;
+        var maxTimeoutReads = 0;
+        var timeoutReader = new DelegateAccountQuotaReader(
+            async (profile, cancellationToken) =>
+            {
+                var active = Interlocked.Increment(ref activeTimeoutReads);
+                while (true)
+                {
+                    var previousMaximum = Volatile.Read(ref maxTimeoutReads);
+                    if (active <= previousMaximum ||
+                        Interlocked.CompareExchange(
+                            ref maxTimeoutReads,
+                            active,
+                            previousMaximum) == previousMaximum)
+                    {
+                        break;
+                    }
+                }
+
+                try
+                {
+                    if (Volatile.Read(ref timeoutPhase) == 1 &&
+                        profile.ProfileId == slowProfile.ProfileId)
+                    {
+                        // Intentionally ignores cancellation to prove the
+                        // coordinator returns a profile-level timeout.
+                        await Task.Delay(180);
+                    }
+                    else
+                    {
+                        await Task.Delay(20, cancellationToken);
+                    }
+
+                    return new AccountQuotaReadResult
+                    {
+                        Account = new AccountSnapshot
+                        {
+                            Authenticated = true,
+                            AccountId = $"timeout-{profile.ProfileId:N}",
+                            Email = $"{profile.ProfileId:N}@example.com"
+                        },
+                        RateLimits = new RateLimitCollection
+                        {
+                            Fallback = new RateLimitSnapshot
+                            {
+                                LimitId = "codex",
+                                Primary = new RateLimitWindow
+                                {
+                                    UsedPercent = 20,
+                                    WindowDurationMins = 300
+                                }
+                            }
+                        }
+                    };
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref activeTimeoutReads);
+                }
+            });
+        await using (var timeoutCoordinator = new MultiAccountQuotaCoordinator(
+                         timeoutRegistry,
+                         timeoutReader,
+                         maxConcurrentQueries: 2,
+                         nowProvider: () => windowNow,
+                         profilePollTimeout: TimeSpan.FromMilliseconds(35),
+                         profilePollShutdownTimeout: TimeSpan.FromSeconds(1)))
+        {
+            await timeoutCoordinator.RefreshAsync();
+            var slowBefore = timeoutCoordinator.Current.Accounts
+                .Single(account => account.Profile.ProfileId ==
+                                   slowProfile.ProfileId);
+            Interlocked.Exchange(ref timeoutPhase, 1);
+            await timeoutCoordinator.RefreshAsync();
+            var slowAfter = timeoutCoordinator.Current.Accounts
+                .Single(account => account.Profile.ProfileId ==
+                                   slowProfile.ProfileId);
+            var healthyAfter = timeoutCoordinator.Current.Accounts
+                .Where(account =>
+                    account.Profile.ProfileId == healthyProfileOne.ProfileId ||
+                    account.Profile.ProfileId == healthyProfileTwo.ProfileId)
+                .ToArray();
+            Check(
+                slowAfter.Status == AccountFleetStatus.QueryFailed &&
+                slowAfter.IsStale &&
+                slowAfter.FiveHour?.UsedPercent == slowBefore.FiveHour?.UsedPercent &&
+                slowAfter.LastSuccessfulQueryAt ==
+                    slowBefore.LastSuccessfulQueryAt &&
+                healthyAfter.All(account =>
+                    account.Status == AccountFleetStatus.Connected),
+                "one profile timeout keeps its stale snapshot while other profiles complete");
+            Check(
+                maxTimeoutReads <= 2 &&
+                timeoutCoordinator.Current.Diagnostics.MaxConcurrentQueries == 2,
+                "profile timeout retains the fleet concurrency bound");
+            await Task.Delay(220);
+        }
+    }
+    finally
+    {
+        if (Directory.Exists(timeoutRegistryRoot))
+        {
+            Directory.Delete(timeoutRegistryRoot, recursive: true);
+        }
+    }
+
+    var removalRegistryRoot = Path.Combine(
+        Path.GetTempPath(),
+        $"YeonsikPresence-account-fleet-removal-{Guid.NewGuid():N}");
+    try
+    {
+        var removalRegistry = new AccountRegistry(removalRegistryRoot);
+        var removalProfile = removalRegistry.CreatePendingProfile();
+        var pollStarted = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var pollCancelled = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var removalReader = new DelegateAccountQuotaReader(
+            async (_, cancellationToken) =>
+            {
+                pollStarted.TrySetResult(true);
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    pollCancelled.TrySetResult(true);
+                    throw;
+                }
+
+                return new AccountQuotaReadResult();
+            });
+        await using (var removalCoordinator = new MultiAccountQuotaCoordinator(
+                         removalRegistry,
+                         removalReader,
+                         profilePollTimeout: TimeSpan.FromSeconds(5),
+                         profilePollShutdownTimeout: TimeSpan.FromSeconds(1)))
+        {
+            var refreshTask = removalCoordinator.RefreshAsync();
+            await pollStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            var removalResult = await removalCoordinator.RemoveAccountAsync(
+                removalProfile.ProfileId);
+            await pollCancelled.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            await refreshTask;
+            Check(
+                removalResult.Succeeded &&
+                removalResult.HomeDeletionConfirmed &&
+                removalRegistry.Find(removalProfile.ProfileId) is null &&
+                !Directory.Exists(removalProfile.CodexHomePath),
+                "account removal stops the in-flight poll before deleting its CODEX_HOME");
+        }
+    }
+    finally
+    {
+        if (Directory.Exists(removalRegistryRoot))
+        {
+            Directory.Delete(removalRegistryRoot, recursive: true);
+        }
+    }
+
+    var cleanupFailureRoot = Path.Combine(
+        Path.GetTempPath(),
+        $"YeonsikPresence-account-fleet-cleanup-failure-{Guid.NewGuid():N}");
+    try
+    {
+        var cleanupRegistry = new AccountRegistry(
+            cleanupFailureRoot,
+            _ => false);
+        var cleanupProfile = cleanupRegistry.CreatePendingProfile();
+        var cleanupAuthPath = Path.Combine(
+            cleanupProfile.CodexHomePath,
+            "auth.json");
+        await File.WriteAllTextAsync(cleanupAuthPath, "{\"tokens\":{}}");
+        await using (var cleanupCoordinator = new MultiAccountQuotaCoordinator(
+                         cleanupRegistry,
+                         quotaReader: null))
+        {
+            var cleanupResult = await cleanupCoordinator.RemoveAccountAsync(
+                cleanupProfile.ProfileId);
+            var cleanupSnapshot = cleanupCoordinator.Current.Accounts
+                .Single(account => account.Profile.ProfileId ==
+                                   cleanupProfile.ProfileId);
+            Check(
+                !cleanupResult.Succeeded &&
+                cleanupResult.Status == AccountRemovalStatus.CleanupPending &&
+                cleanupRegistry.Find(cleanupProfile.ProfileId) is not null &&
+                cleanupRegistry.IsRemovalPending(cleanupProfile.ProfileId) &&
+                File.Exists(cleanupAuthPath) &&
+                cleanupSnapshot.Status == AccountFleetStatus.CleanupPending,
+                "cleanup failure remains visible and never reports successful removal");
+        }
+    }
+    finally
+    {
+        if (Directory.Exists(cleanupFailureRoot))
+        {
+            Directory.Delete(cleanupFailureRoot, recursive: true);
+        }
+    }
+
     var boundedRegistryRoot = Path.Combine(
         Path.GetTempPath(),
         $"YeonsikPresence-account-fleet-bounded-{Guid.NewGuid():N}");
@@ -1912,6 +2246,39 @@ var fleetCardRendered = await StaTest.RunAsync(() =>
 Check(
     fleetCardRendered,
     "account fleet card renders quota, reset semantics, and account actions");
+
+var remainingOnlyQuotaRendered = await StaTest.RunAsync(() =>
+{
+    using var view = new AccountFleetView();
+    view.Render(new AccountFleetSnapshot
+    {
+        Accounts =
+        [
+            new QuotaAccountSnapshot
+            {
+                Profile = new CodexAccountProfile
+                {
+                    ProfileId = Guid.NewGuid(),
+                    DisplayName = "Remaining only"
+                },
+                FiveHour = new QuotaWindowSnapshot
+                {
+                    Kind = QuotaWindowKind.FiveHour,
+                    RemainingPercent = 72
+                }
+            }
+        ]
+    });
+    var quotaLabels = Descendants(view)
+        .OfType<Label>()
+        .Select(label => label.Text)
+        .Where(label => label.Contains("잔여 72%", StringComparison.Ordinal))
+        .ToArray();
+    return quotaLabels.Length == 1;
+});
+Check(
+    remainingOnlyQuotaRendered,
+    "remaining-only quota is not displayed twice");
 
 var authenticatedAccountRendered = await StaTest.RunAsync(() =>
 {

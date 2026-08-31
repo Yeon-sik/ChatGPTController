@@ -53,7 +53,8 @@ public partial class MainForm : Form
             RenameAccount(args.ProfileId, args.DisplayName);
         _accountFleetView.MoveRequested += (_, args) =>
             MoveAccount(args.ProfileId, args.Offset);
-        _accountFleetView.RemoveRequested += (_, args) => RemoveAccount(args.ProfileId);
+        _accountFleetView.RemoveRequested += async (_, args) =>
+            await RemoveAccount(args.ProfileId);
 
         _presence.StatusChanged += UpdateStatus;
         Application.ApplicationExit += (_, _) => _presence.Dispose();
@@ -386,7 +387,7 @@ public partial class MainForm : Form
         }
     }
 
-    private void RemoveAccount(Guid profileId)
+    private async Task RemoveAccount(Guid profileId)
     {
         var profile = _accountFleet.Registry.Find(profileId);
         if (profile is null)
@@ -407,7 +408,17 @@ public partial class MainForm : Form
 
         try
         {
-            _accountFleet.RemoveAccount(profileId);
+            var result = await _accountFleet.RemoveAccountAsync(profileId);
+            if (!result.Succeeded)
+            {
+                MessageBox.Show(
+                    this,
+                    result.Detail ??
+                    "계정 제거가 완료되지 않았습니다. 정리 보류 상태를 확인하세요.",
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
         }
         catch (Exception ex)
         {

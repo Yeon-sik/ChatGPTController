@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using YeonsikPresence.AccountFleet.Models;
 using YeonsikPresence.ControlTower.Models;
+using YeonsikPresence.ControlTower.Services;
 
 namespace YeonsikPresence.AccountFleet.Services;
 
@@ -20,10 +21,15 @@ public sealed class AccountRegistry
 
     private readonly object _gate = new();
     private readonly List<CodexAccountProfile> _profiles = [];
+    private readonly HashSet<Guid> _pendingRemovalProfileIds = [];
+    private readonly Func<string, bool> _deleteDirectory;
 
-    public AccountRegistry(string rootPath)
+    public AccountRegistry(
+        string rootPath,
+        Func<string, bool>? deleteDirectory = null)
     {
         RootPath = Path.GetFullPath(rootPath);
+        _deleteDirectory = deleteDirectory ?? DeleteDirectory;
         Directory.CreateDirectory(RootPath);
         Load();
     }
@@ -59,6 +65,42 @@ public sealed class AccountRegistry
             var home = GetDefaultCodexHomePath();
             return home is not null &&
                    File.Exists(Path.Combine(home, "auth.json"));
+        }
+    }
+
+    public bool IsRemovalPending(Guid profileId)
+    {
+        lock (_gate)
+        {
+            return _pendingRemovalProfileIds.Contains(profileId);
+        }
+    }
+
+    public bool TryMarkRemovalPending(Guid profileId)
+    {
+        lock (_gate)
+        {
+            if (!_profiles.Any(profile => profile.ProfileId == profileId))
+            {
+                return false;
+            }
+
+            if (_pendingRemovalProfileIds.Contains(profileId))
+            {
+                return true;
+            }
+
+            _pendingRemovalProfileIds.Add(profileId);
+            try
+            {
+                SaveUnsafe();
+                return true;
+            }
+            catch (Exception ex) when (IsRegistryStorageFailure(ex))
+            {
+                _pendingRemovalProfileIds.Remove(profileId);
+                return false;
+            }
         }
     }
 
@@ -254,7 +296,12 @@ public sealed class AccountRegistry
         }
     }
 
-    public bool RemoveProfile(Guid profileId, bool deleteHome)
+    public bool RemoveProfile(Guid profileId, bool deleteHome) =>
+        RemoveProfileWithCleanup(profileId, deleteHome).Succeeded;
+
+    public AccountRemovalResult RemoveProfileWithCleanup(
+        Guid profileId,
+        bool deleteHome)
     {
         lock (_gate)
         {
@@ -262,29 +309,101 @@ public sealed class AccountRegistry
                 profile => profile.ProfileId == profileId);
             if (index < 0)
             {
-                return false;
+                return new AccountRemovalResult
+                {
+                    Status = AccountRemovalStatus.NotFound
+                };
             }
 
             var removed = _profiles[index];
+            if (!deleteHome)
+            {
+                _profiles.RemoveAt(index);
+                NormalizeOrderUnsafe();
+                try
+                {
+                    SaveUnsafe();
+                    return new AccountRemovalResult
+                    {
+                        Status = AccountRemovalStatus.Removed,
+                        Profile = removed
+                    };
+                }
+                catch
+                {
+                    _profiles.Insert(index, removed);
+                    NormalizeOrderUnsafe();
+                    throw;
+                }
+            }
+
+            // Persist the removal intent before touching the owned home. If
+            // the final registry commit fails after deletion, the durable
+            // pending marker keeps the state recoverable instead of making a
+            // deleted credential home look like an ordinary registered one.
+            if (!_pendingRemovalProfileIds.Contains(profileId))
+            {
+                _pendingRemovalProfileIds.Add(profileId);
+                try
+                {
+                    SaveUnsafe();
+                }
+                catch (Exception ex) when (IsRegistryStorageFailure(ex))
+                {
+                    _pendingRemovalProfileIds.Remove(profileId);
+                    return new AccountRemovalResult
+                    {
+                        Status = AccountRemovalStatus.RegistryUpdateFailed,
+                        Profile = removed,
+                        Detail =
+                            "계정 제거 의도를 Registry에 기록하지 못했습니다.",
+                        HomeDeletionConfirmed = false
+                    };
+                }
+            }
+
+            var homeCleanup = TryDeleteOwnedHome(removed);
+            if (!homeCleanup.Succeeded)
+            {
+                return new AccountRemovalResult
+                {
+                    Status = AccountRemovalStatus.CleanupPending,
+                    Profile = removed,
+                    Detail = homeCleanup.Detail,
+                    HomeDeletionConfirmed = false
+                };
+            }
+
             _profiles.RemoveAt(index);
             NormalizeOrderUnsafe();
+            _pendingRemovalProfileIds.Remove(profileId);
             try
             {
                 SaveUnsafe();
+                return new AccountRemovalResult
+                {
+                    Status = AccountRemovalStatus.Removed,
+                    Profile = removed,
+                    HomeDeletionConfirmed = true
+                };
             }
-            catch
+            catch (Exception ex) when (IsRegistryStorageFailure(ex))
             {
+                // The pending marker was durably written before deletion. Put
+                // the profile back in memory and retain that marker so a
+                // later retry can reconcile the already-cleaned home.
                 _profiles.Insert(index, removed);
                 NormalizeOrderUnsafe();
-                throw;
+                _pendingRemovalProfileIds.Add(profileId);
+                return new AccountRemovalResult
+                {
+                    Status = AccountRemovalStatus.CleanupPending,
+                    Profile = removed,
+                    Detail =
+                        "CODEX_HOME은 삭제됐지만 Registry 최종 반영이 보류되었습니다.",
+                    HomeDeletionConfirmed = true
+                };
             }
-
-            if (deleteHome)
-            {
-                TryDeleteOwnedHome(removed);
-            }
-
-            return true;
         }
     }
 
@@ -362,6 +481,15 @@ public sealed class AccountRegistry
             });
         }
 
+        foreach (var profileId in document.PendingRemovalProfileIds ?? [])
+        {
+            if (profileId != Guid.Empty &&
+                _profiles.Any(profile => profile.ProfileId == profileId))
+            {
+                _pendingRemovalProfileIds.Add(profileId);
+            }
+        }
+
         lock (_gate)
         {
             NormalizeOrderUnsafe();
@@ -374,7 +502,10 @@ public sealed class AccountRegistry
         var document = new AccountRegistryDocument
         {
             Version = 1,
-            Profiles = OrderProfiles(_profiles).ToArray()
+            Profiles = OrderProfiles(_profiles).ToArray(),
+            PendingRemovalProfileIds = _pendingRemovalProfileIds
+                .OrderBy(profileId => profileId)
+                .ToArray()
         };
         var temporaryPath = RegistryPath + ".tmp";
         var json = JsonSerializer.Serialize(document, JsonOptions);
@@ -455,28 +586,74 @@ public sealed class AccountRegistry
         }
     }
 
-    private void TryDeleteOwnedHome(CodexAccountProfile profile)
+    private HomeCleanupResult TryDeleteOwnedHome(CodexAccountProfile profile)
     {
-        if (!IsOwnedHome(profile) || !Directory.Exists(profile.CodexHomePath))
+        if (!IsOwnedHome(profile))
         {
-            return;
+            return new HomeCleanupResult(
+                false,
+                "전용 CODEX_HOME 소유권 검증에 실패해 삭제를 중단했습니다.");
+        }
+
+        var authPath = Path.Combine(profile.CodexHomePath, "auth.json");
+        if (!Directory.Exists(profile.CodexHomePath) &&
+            !File.Exists(profile.CodexHomePath) &&
+            !File.Exists(authPath))
+        {
+            return new HomeCleanupResult(true, null);
         }
 
         try
         {
-            Directory.Delete(profile.CodexHomePath, recursive: true);
+            if (Directory.Exists(profile.CodexHomePath))
+            {
+                if (!_deleteDirectory(profile.CodexHomePath))
+                {
+                    return new HomeCleanupResult(
+                        false,
+                        "전용 CODEX_HOME 삭제가 완료되지 않았습니다.");
+                }
+            }
+            else if (File.Exists(profile.CodexHomePath))
+            {
+                return new HomeCleanupResult(
+                    false,
+                    "전용 CODEX_HOME 경로가 디렉터리가 아니어서 삭제를 중단했습니다.");
+            }
+
+            var deleted = !Directory.Exists(profile.CodexHomePath) &&
+                          !File.Exists(profile.CodexHomePath) &&
+                          !File.Exists(authPath);
+            return deleted
+                ? new HomeCleanupResult(true, null)
+                : new HomeCleanupResult(
+                    false,
+                    "전용 CODEX_HOME 또는 auth.json 삭제 여부를 확인하지 못했습니다.");
         }
         catch (Exception ex) when (
             ex is IOException or UnauthorizedAccessException)
         {
-            // Registry removal remains durable; a locked profile home is left
-            // for a later cleanup instead of risking a broader path deletion.
+            return new HomeCleanupResult(
+                false,
+                $"전용 CODEX_HOME 삭제 실패: {DiagnosticSanitizer.Summarize(ex.Message)}");
         }
     }
+
+    private static bool DeleteDirectory(string path)
+    {
+        Directory.Delete(path, recursive: true);
+        return true;
+    }
+
+    private static bool IsRegistryStorageFailure(Exception exception) =>
+        exception is IOException or UnauthorizedAccessException;
+
+    private sealed record HomeCleanupResult(bool Succeeded, string? Detail);
 
     private sealed class AccountRegistryDocument
     {
         public int Version { get; init; }
         public IReadOnlyList<CodexAccountProfile> Profiles { get; init; } = [];
+        public IReadOnlyList<Guid>? PendingRemovalProfileIds { get; init; }
     }
 }

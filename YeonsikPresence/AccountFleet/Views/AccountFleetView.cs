@@ -223,7 +223,8 @@ public sealed class AccountFleetView : UserControl
             account.Status == AccountFleetStatus.Connected);
         var pending = accounts.Count(account =>
             account.Status == AccountFleetStatus.PendingLogin ||
-            account.Status == AccountFleetStatus.AuthenticationRequired);
+            account.Status == AccountFleetStatus.AuthenticationRequired ||
+            account.Status == AccountFleetStatus.CleanupPending);
         var suffix = pending == 0 ? string.Empty : $" · 인증 확인 필요 {pending}개";
         return $"계정 {accounts.Count}개 · 정상 조회 {connected}개{suffix} · " +
                (snapshot.Diagnostics.LastPollAt is { } lastPoll
@@ -368,6 +369,7 @@ internal sealed class AccountFleetCard : GroupBox
             account.Status == AccountFleetStatus.AuthenticationRequired
                 ? "다시 로그인"
                 : "로그인");
+        loginButton.Enabled = account.Status != AccountFleetStatus.CleanupPending;
         loginButton.Click += (_, _) => LoginRequested?.Invoke(
             this,
             new AccountFleetProfileEventArgs(account.Profile.ProfileId));
@@ -454,6 +456,7 @@ internal sealed class AccountFleetCard : GroupBox
             AccountFleetStatus.Connected => "정상",
             AccountFleetStatus.PendingLogin => "로그인 대기",
             AccountFleetStatus.AuthenticationRequired => "인증 만료 · 다시 로그인 필요",
+            AccountFleetStatus.CleanupPending => "정리 보류 · 인증 정보 삭제 확인 필요",
             AccountFleetStatus.IdentityConflict => "identity 충돌 · 갱신 보류",
             AccountFleetStatus.IdentityUnavailable => "identity 정보 없음 · 등록 보류",
             AccountFleetStatus.QueryFailed => "조회 실패",
@@ -484,7 +487,8 @@ internal sealed class AccountFleetCard : GroupBox
             : quota.RemainingPercent is double remaining
                 ? $"잔여 {FormatPercent(remaining)}"
                 : "사용률 정보 없음";
-        var remainingText = quota.RemainingPercent is double remainingPercent
+        var remainingText = quota.UsedPercent is not null &&
+                            quota.RemainingPercent is double remainingPercent
             ? $" · 잔여 {FormatPercent(remainingPercent)}"
             : string.Empty;
         var reset = quota.ResetTimingState == QuotaResetTimingState.NotStartedUnknown

@@ -9,6 +9,7 @@ public enum AccountFleetStatus
     Connected,
     AuthenticationRequired,
     QueryFailed,
+    CleanupPending,
     IdentityConflict,
     IdentityUnavailable,
     CliMissing
@@ -76,6 +77,7 @@ public sealed record AccountFleetDiagnostics
     public bool? CodexCliAvailable { get; init; }
     public string? ExecutableResult { get; init; }
     public int MaxConcurrentQueries { get; init; }
+    public TimeSpan ProfilePollTimeout { get; init; }
     public int ActiveQueries { get; init; }
     public DateTimeOffset? LastPollAt { get; init; }
     public string? LastError { get; init; }
