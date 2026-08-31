@@ -43,12 +43,23 @@ public sealed class JsonRpcTransport : IJsonRpcTransport
     public static Task<JsonRpcTransport> StartProcessAsync(
         CodexCliCommand command,
         IEnumerable<string> arguments,
+        CancellationToken cancellationToken = default) =>
+        StartProcessAsync(
+            command,
+            arguments,
+            codexHomePath: null,
+            cancellationToken: cancellationToken);
+
+    public static Task<JsonRpcTransport> StartProcessAsync(
+        CodexCliCommand command,
+        IEnumerable<string> arguments,
+        string? codexHomePath,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var process = new Process
         {
-            StartInfo = command.CreateStartInfo(arguments),
+            StartInfo = command.CreateStartInfo(arguments, codexHomePath),
             EnableRaisingEvents = true
         };
 

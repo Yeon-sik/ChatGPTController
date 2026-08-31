@@ -9,6 +9,7 @@ partial class MainForm
     private System.Windows.Forms.Timer retryTimer = null!;
     private TabControl mainTabs = null!;
     private TabPage controlTowerTabPage = null!;
+    private TabPage accountFleetTabPage = null!;
     private TabPage discordTabPage = null!;
 
     private Label statusValueLabel = null!;
@@ -24,7 +25,12 @@ partial class MainForm
         components = new System.ComponentModel.Container();
 
         mainTabs = new TabControl { Dock = DockStyle.Fill };
-        controlTowerTabPage = new TabPage("관제탑")
+        controlTowerTabPage = new TabPage("작업 관제탑")
+        {
+            Padding = new Padding(3),
+            UseVisualStyleBackColor = true
+        };
+        accountFleetTabPage = new TabPage("계정 Fleet")
         {
             Padding = new Padding(3),
             UseVisualStyleBackColor = true
@@ -34,7 +40,11 @@ partial class MainForm
             Padding = new Padding(3),
             UseVisualStyleBackColor = true
         };
-        mainTabs.TabPages.AddRange([controlTowerTabPage, discordTabPage]);
+        mainTabs.TabPages.AddRange([
+            controlTowerTabPage,
+            accountFleetTabPage,
+            discordTabPage
+        ]);
         mainTabs.SelectedIndex = 0;
 
         var table = new TableLayoutPanel
@@ -139,6 +149,8 @@ partial class MainForm
         {
             _minimalModeForm?.Dispose();
             try { _controlTower?.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+            catch { }
+            try { _accountFleet?.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
             catch { }
             components?.Dispose();
         }

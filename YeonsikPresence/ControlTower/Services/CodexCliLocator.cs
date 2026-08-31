@@ -7,7 +7,9 @@ public sealed record CodexCliCommand(
     string FileName,
     IReadOnlyList<string> PrefixArguments)
 {
-    public ProcessStartInfo CreateStartInfo(IEnumerable<string> arguments)
+    public ProcessStartInfo CreateStartInfo(
+        IEnumerable<string> arguments,
+        string? codexHomePath = null)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -26,6 +28,23 @@ public sealed record CodexCliCommand(
         foreach (var argument in arguments)
             startInfo.ArgumentList.Add(argument);
 
+        if (!string.IsNullOrWhiteSpace(codexHomePath))
+        {
+            startInfo.Environment["CODEX_HOME"] = codexHomePath;
+        }
+
+        return startInfo;
+    }
+
+    public ProcessStartInfo CreateInteractiveStartInfo(
+        IEnumerable<string> arguments,
+        string codexHomePath)
+    {
+        var startInfo = CreateStartInfo(arguments, codexHomePath);
+        startInfo.CreateNoWindow = false;
+        startInfo.RedirectStandardInput = false;
+        startInfo.RedirectStandardOutput = false;
+        startInfo.RedirectStandardError = false;
         return startInfo;
     }
 }

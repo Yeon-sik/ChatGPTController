@@ -5,9 +5,9 @@
 | 항목 | 내용 |
 | --- | --- |
 | 문서 상태 | Active |
-| 적용 범위 | 기능 기준 `a591872`, 문서·자동화는 이 파일을 포함한 `main` 병합 커밋 |
-| 최종 갱신 | 2026-08-08T01:36:51+09:00 |
-| 최종 검증 기준 | 2026-08-08 로컬 Release 빌드와 콘솔 회귀 실행 |
+| 적용 범위 | `origin/main` 기준 `6b42d6a` + 2026-08-31 현재 작업 트리 |
+| 최종 갱신 | 2026-08-31 |
+| 최종 검증 기준 | 2026-08-31 로컬 Release 빌드와 콘솔 회귀 실행 |
 | 문서 진실 원천 | Git 저장소의 `docs/Project_Detail.md` |
 | 담당자 | Yeon-sik |
 
@@ -19,6 +19,7 @@
 
 - .NET 8 WinForms 애플리케이션 셸과 Windows 로컬 운영 경계
 - Codex App Server 기반 로컬 작업·계정·Rate Limit·사용량 수집
+- 독립 `CODEX_HOME`을 사용하는 N개 계정 Fleet의 계정·quota·reset-credit 수집
 - 선택적 Codex Cloud CLI 수집과 실패 격리
 - 관제탑, 최소 모드와 Discord Rich Presence로의 상태 투영
 - 설정·로그·시작 등록, 단일 인스턴스와 단일 파일 배포 경로
@@ -30,7 +31,7 @@
 - 전체 Codex 히스토리 또는 하위 에이전트 세션 순회
 - 브라우저 프로필·쿠키 기반 인증 수집
 - 중앙 서버, 데이터베이스, 다중 사용자 권한과 원격 제어
-- 이번 갱신에서 실행하지 않은 실제 Discord 표시·실계정·패키지 실행을 완료로 주장하는 것
+- 이번 갱신에서 실행하지 않은 실제 Discord 표시·다중 실계정·패키지 실행을 완료로 주장하는 것
 
 ## 2. 문제 맥락과 제약
 
@@ -77,6 +78,13 @@
 [Cloud CLI / 초기화권 상세]
   → [지원될 때만 보강]
   → [실패하면 진단만 남기고 핵심 snapshot 유지]
+
+[Account Fleet Registry]
+  → [profile UUID + 전용 CODEX_HOME]
+  → [Codex login]
+  → [계정별 1회성 App Server: account/read + account/rateLimits/read]
+  → [QuotaPollScheduler + bounded MultiAccountQuotaCoordinator]
+  → [Account Fleet cards]
 ```
 
 ## 4. 범위와 구현 현황
@@ -85,10 +93,11 @@
 
 | 기능 | 구현 상태 | 검증 수준 | 환경·기준 | 확인된 근거 | 남은 위험 |
 | --- | --- | --- | --- | --- | --- |
-| Windows 앱 셸 | 구현 완료 | 저장소 검증 | `a591872`, Windows/.NET | WinForms 코드와 Release 빌드 | 실제 장시간 상주 재검증 필요 |
+| Windows 앱 셸 | 구현 완료 | 저장소 검증 | `6b42d6a` + 현재 작업 트리, Windows/.NET | WinForms 코드와 Release 빌드 | 실제 장시간 상주 재검증 필요 |
 | App Server JSON-RPC | 구현 완료 | 저장소 검증 | console harness | initialize, 요청 ID, 알림, stderr, fault 검사 | CLI 프로토콜 변경 가능성 |
 | 로컬 작업 추적 | 구현 완료 | 저장소 검증 | console harness | 20건 탐색, 10건 추적, Live/Observed/Persisted 검사 | 데스크톱 소유 채팅 이벤트 제한 |
 | 계정·Rate Limit·사용량 | 구현 완료 | 저장소 검증 | parser/failure tests | 공식 메서드 파싱과 미지원 처리 | 설치 CLI 버전별 메서드 차이 |
+| Account Fleet | 구현 완료 | 저장소 검증 | 2026-08-31 console harness | profile UUID, isolated `CODEX_HOME`, identity dedupe, duration windows, bounded polling, card actions | 실제 다중 계정 로그인·응답 변형 미실행 |
 | Codex Cloud 작업 | 부분 구현 | 저장소 검증 | CLI parser tests | 지원 확인, pagination, cursor 방어 | 실제 Cloud 계정 미실행 |
 | 초기화권 상세 | 부분 구현 | 저장소 검증 | HTTP doubles | bearer/account 헤더, cookie 차단, 응답 변형 처리 | 비공식 endpoint 변경 가능성 |
 | Discord Presence | 구현 완료 | 저장소 검증 | projection/service tests | 재연결, content update, null buttons 처리 | 실제 두 번째 계정 표시 미실행 |
@@ -116,6 +125,13 @@
    ├─ ControlTowerView
    ├─ MinimalModeForm
    └─ DiscordPresenceContentFormatter → DiscordPresenceService
+
+[MultiAccountQuotaCoordinator]
+   ├─ AccountRegistry ─ registry.json + profile UUID/CODEX_HOME/metadata
+   ├─ QuotaPollScheduler ─ periodic/manual coalesced polling
+   ├─ AccountQuotaAppServerClient ─ one process per bounded account read
+   ├─ QuotaWindowMapper ─ windowDurationMins → 5h/weekly/other
+   └─ AccountFleetView ─ account cards and lifecycle actions
 ```
 
 ### 컴포넌트 책임
@@ -128,6 +144,11 @@
 | `CodexAppServerClient` | 공식 로컬 메서드와 실시간 projection | transport, parsers | 로컬 관제 핵심 신호 중단 |
 | `CodexCloudClient` | Cloud CLI 지원 확인과 pagination | command runner | Cloud 영역만 사용 불가 |
 | `ChatGptResetCreditClient` | 상세 초기화권 보강 | auth file, HTTPS endpoint | 상세만 사용 불가; 공식 한도 유지 |
+| `AccountRegistry` | profile UUID·표시명·순서·전용 `CODEX_HOME`과 account ID/email/Plan 같은 비민감 metadata 저장 | `%LocalAppData%\YeonsikPresence\codex-accounts` | 계정 카드/검증 대상에서 제외될 수 있음 |
+| `AccountQuotaAppServerClient` | profile별 `account/read`·`account/rateLimits/read` 1회성 조회 | Codex CLI, profile `CODEX_HOME` | 해당 카드만 조회 실패 |
+| `MultiAccountQuotaCoordinator` | N개 계정의 identity 검증, 공식 reset-credit 우선 병합과 bounded fan-out | Registry, quota reader, fallback | 실패한 카드만 stale/인증 필요 |
+| `QuotaPollScheduler` | 30초 주기와 수동 새로고침 신호 coalescing | coordinator | Fleet 갱신 지연 |
+| `AccountFleetView` | 계정별 quota/reset/auth 상태와 이름·순서·재로그인·제거 액션 표시 | Account Fleet snapshot | Fleet UI만 영향 |
 | `DiscordPresenceContentFormatter` | snapshot을 짧은 Discord 문구로 변환 | projector | 화면·Discord 의미 불일치 위험 |
 | `DiscordPresenceService` | RPC 연결, 재연결, 갱신과 제거 | Discord desktop | Presence만 중단; 관제탑 유지 |
 | `SettingsService` | 사용자 설정의 임시 파일 후 교체 저장 | `%LocalAppData%` | 설정 재입력 필요 |
@@ -149,6 +170,9 @@
 | --- | --- | --- |
 | `TaskSnapshot` | thread/task ID, App Server 또는 Cloud CLI | 상태, 신뢰도, goal, token, 시간과 오류 요약 |
 | `ControlTowerSnapshot` | Coordinator의 현재 projection | 작업·계정·한도·사용량·진단의 단일 화면 모델 |
+| `CodexAccountProfile` | 영구 profile UUID와 Registry | 표시명, 정렬 순서, 전용 `CODEX_HOME`, account ID/email/Plan, identity fingerprint |
+| `QuotaAccountSnapshot` | profile + 공식 account/rate-limit read | 5시간/주간 duration-classified quota, reset-credit, 인증·조회 상태와 stale 경계 |
+| `AccountFleetSnapshot` | Fleet coordinator의 현재 projection | N개 계정 카드 목록과 poll/Registry 진단 |
 | `RateLimitCollection` | 공식 account 응답 | 기본 `codex` 버킷과 선택적 초기화권 상세 |
 | `PresenceSettings` | 사용자별 `settings.json` | Application ID, 이미지, elapsed timer, 버튼, 시작 등록 |
 | `ControlTowerDiagnostics` | 각 소스의 마지막 조회 결과 | 연결·인증·지원 여부와 정제된 오류 |
@@ -159,9 +183,12 @@
 2. `notLoaded`는 완료나 대기로 추정하지 않고 `Persisted / 상태 불명`으로 유지한다.
 3. 기본 계정 한도 표시에는 `codex` 버킷만 사용하고 모델별 보조 버킷을 섞지 않는다.
 4. 사용량·토큰·예산이 없으면 `0`을 만들지 않고 `정보 없음`으로 표시한다.
-5. access/refresh token, cookie, 계정·credit 고유 ID와 원문 프롬프트를 화면·로그·모델에 보존하지 않는다.
+5. access/refresh token과 cookie는 설정·Registry·로그에 보존하지 않고, profile별 Codex `CODEX_HOME`은 Codex가 관리한다. Registry에는 profile metadata와 비밀값이 아닌 identity fingerprint만 저장한다.
 6. 선택적 Cloud·초기화권 상세 실패가 로컬 작업과 Discord 설정을 무효화하지 않는다.
 7. 정상 종료 경로는 Presence를 지우지만 강제 종료·전원 차단까지 제거를 보장하지 않는다.
+8. Fleet의 5시간/주간 quota는 `primary`/`secondary` 위치가 아니라 서버 `windowDurationMins` 300/10080으로 식별한다.
+9. 서버가 제공하지 않은 값은 `null`/`정보 없음`으로 유지하며, 사용하지 않은 window의 reset 시각이 조회마다 이동하면 `미개시 / 초기화 시각 미확정`으로 강등한다.
+10. Fleet App Server는 계정별 조회 중에만 실행하고, 동시 조회 수를 제한하며 작업 목록·Cloud·usage를 수집하지 않는다.
 
 ## 7. 핵심 기술 의사결정
 
@@ -205,30 +232,35 @@
 - **결과**: PR에서는 secret 없이 검증하고, 발행은 `main`과 보호 환경으로 제한된다.
 - **비용과 위험**: 미러 본문에 수동 메모를 넣을 수 없으며 외부 메모는 별도 페이지가 필요하다.
 
+### 결정 6. 작업 관제탑과 Account Fleet의 생명주기를 분리
+
+- **상황**: 현재 사용 중인 Codex 작업은 실시간 작업·Cloud·Discord projection이 필요하지만, 보조 계정은 작업 목록까지 수집할 필요가 없다.
+- **선택**: `AccountRegistry`와 `MultiAccountQuotaCoordinator`를 별도 도메인으로 만들고, profile별 격리 `CODEX_HOME`에서 계정·quota API만 조회한다.
+- **근거**: 계정 수가 늘어도 slot별 코드 변경 없이 registry 목록과 bounded concurrency만 확장하면 된다.
+- **결과**: 사용자는 로그인으로 계정을 추가하고, 앱은 UUID 식별·중복 방지·정렬·재인증·stale 상태를 관리한다.
+- **비용과 위험**: 계정별 App Server 시작 비용과 공식 응답 변형을 다뤄야 하며, 실제 다중 계정 live 검증은 별도다.
+
 ## 8. 테스트와 검증 전략
 
 ### 검사 구성
 
 콘솔 테스트 프로젝트는 별도 테스트 프레임워크 대신 `Check` 기반 실행 파일이다. 설정 검증, JSON parser, JSON-RPC transport, App Server 상태 projection, Cloud pagination, 실패 격리, Discord formatter와 WinForms UI contract를 한 번에 실행한다. render probe와 live probe는 별도 실행 인자로 분리되어 있다.
 
-### 2026-08-08 실행 결과
+### 2026-08-31 실행 결과
 
 | 명령·절차 | 결과 | 실제로 확인한 범위 | 확인하지 않은 범위 |
 | --- | --- | --- | --- |
-| 격리 `BaseOutputPath`의 Release build | 통과 · 경고 0, 오류 0 | .NET 8 Windows 대상 컴파일과 의존성 해석 | 앱 실행, Discord 표시, 장시간 안정성 |
-| Release console harness | 실패 · 120개 중 1건 | 119개 조건과 실패 목록 수집 | 전체 회귀 통과 |
-| 실패 항목 분석 | 원인 확인 | 테스트가 `2026-08-01` 고정 만료를 기대하지만 실행일은 `2026-08-08`; 제품 로직은 미래인 `2026-08-13`을 선택 | clock 주입 후 재실행 |
-| project-docs validator | 통과 · 0 errors/0 warnings | 필수 섹션, 링크, placeholder, 비밀값과 Markdown 구조 | 실제 Notion 페이지 쓰기 |
-| Notion render-only | 통과 | 두 문서 렌더링과 source fingerprint 생성 | 원격 페이지 접근·교체·read-back |
-| live control-tower probe | 미실행 | 없음 | 실제 계정·Cloud·내부 endpoint |
+| Release build | 통과 · 경고 0, 오류 0 | `dotnet build YeonsikPresence.Tests/YeonsikPresence.Tests.csproj -c Release --no-restore`와 .NET 8 Windows 대상 컴파일 | 앱 실행, Discord 표시, 장시간 안정성 |
+| Release console harness | 통과 · 144개 | `dotnet run --project YeonsikPresence.Tests/YeonsikPresence.Tests.csproj -c Release --no-build` · `All 144 checks passed.` | 실제 계정·네트워크 |
+| Account Fleet 계약 | 통과 | UUID dedupe, registry roundtrip/privacy, duration 분류, moving reset 보존, profile `CODEX_HOME`, 2-way bounded polling, 3-tab/card UI | 실제 다중 로그인과 provider 응답 |
+| project-docs validator/render | 통과 | validator 0 errors/0 warnings와 두 문서 render-only 검증 통과 | Notion 페이지 쓰기 |
+| live control-tower/Fleet probe | 미실행 | 없음 | 실제 계정·Cloud·내부 endpoint와 10개 이상 계정 |
 | Discord 두 번째 계정 확인 | 미실행 | 없음 | 실제 profile activity 표시 |
 | `publish.ps1` | 미실행 | 스크립트 정적 확인 | self-contained EXE 생성과 launch |
 
-현재 실패는 시간에 따라 만료되는 fixture와 `DateTimeOffset.Now`을 직접 사용하는 UI 선택 로직의 결합에서 발생한다. 문서 변경으로 테스트 결과를 통과로 바꾸지 않으며, clock abstraction 또는 상대 미래 시각 fixture가 필요하다.
-
 ### 자동화 공백
 
-현재 추가된 GitHub Actions는 프로젝트 문서 validation과 Notion 발행 정책을 담당한다. 앱 Release build와 120개 콘솔 회귀는 아직 PR 필수 CI로 연결되지 않았다. 따라서 로컬 결과를 원격 CI 통과로 표현하지 않는다.
+현재 추가된 GitHub Actions는 프로젝트 문서 validation과 Notion 발행 정책을 담당한다. 앱 Release build와 144개 콘솔 회귀는 아직 PR 필수 CI로 연결되지 않았다. 따라서 로컬 결과를 원격 CI 통과로 표현하지 않는다.
 
 ## 9. 배포·운영·복구
 
@@ -249,6 +281,8 @@ dotnet run --project .\YeonsikPresence.Tests\YeonsikPresence.Tests.csproj -c Rel
 - 로그는 같은 애플리케이션 디렉터리 아래에 두며 인증 값과 원문 프롬프트를 기록하지 않는다.
 - Discord가 없으면 5초마다 같은 client의 재연결을 시도한다.
 - 전체 데이터는 기본 30초, 새 로컬 채팅 탐색은 5초, countdown UI는 1초 주기로 갱신한다.
+- Account Fleet는 모든 profile을 polling하되 동시 quota 조회 수를 제한하고, profile별 App Server를 조회 중에만 실행한다.
+- Fleet의 reset countdown은 마지막 서버 `resetsAt`을 사용한 로컬 timer이며, 불안정한 미개시 window는 countdown을 만들지 않는다.
 - Windows 시작 등록은 현재 사용자 `Run` key를 사용하고 `--startup` 최소 모드로 시작한다.
 - 두 번째 실행은 사용자별 mutex로 종료한다.
 
@@ -279,19 +313,19 @@ dotnet run --project .\YeonsikPresence.Tests\YeonsikPresence.Tests.csproj -c Rel
 - 초기화권 상세는 비공식 backend 경로에 의존한다.
 - 일반 ChatGPT 대화와 예약 작업은 공식 외부 조회 수단이 없어 표시하지 않는다.
 - 강제 종료와 전원 차단 시 Ghost Presence 제거를 보장하지 않는다.
-- 이번 코드 검증 기준에서는 live account, Discord UI와 win-x64 패키지 실행을 재검증하지 않았다. Notion 발행 결과는 병합 뒤 GitHub Actions 실행과 원격 read-back으로 별도 확인한다.
+- 이번 코드 검증 기준에서는 live account, 다중 로그인, Discord UI와 win-x64 패키지 실행을 재검증하지 않았다. Notion 발행 결과는 병합 뒤 GitHub Actions 실행과 원격 read-back으로 별도 확인한다.
 
 ### 우선순위가 높은 기술 부채
 
-1. **P0 · 회귀 결정성 복구**: 만료 시각 선택에 clock을 주입하고 모든 날짜 fixture를 실행일과 독립시킨다.
-2. **P0 · CI 연결**: Windows runner에서 Release build와 콘솔 harness를 PR 필수 검사로 실행한다.
-3. **P1 · 실제 통합 스모크**: 승인된 테스트 계정에서 App Server, Cloud 지원 여부, Discord 두 번째 계정 표시를 체크리스트로 반복한다.
-4. **P1 · 내부 endpoint 격리 강화**: endpoint 변형을 adapter 경계 안에 두고 실패 telemetry를 개인 정보 없이 유지한다.
+1. **P0 · CI 연결**: Windows runner에서 Release build와 144개 콘솔 harness를 PR 필수 검사로 실행한다.
+2. **P1 · 실제 Fleet 통합 스모크**: 승인된 테스트 계정으로 profile별 login, dedupe, 재인증, 공식 quota 응답을 반복 검증한다.
+3. **P1 · 내부 endpoint 격리 강화**: endpoint 변형을 adapter 경계 안에 두고 실패 telemetry를 개인 정보 없이 유지한다.
+4. **P2 · 추천 전략**: 저장된 5시간/주간 잔량과 reset timing을 이용한 `추천 다음 계정` 정책을 별도 도메인으로 추가한다.
 5. **P2 · 배포 재현성**: publish 산출물 hash와 launch smoke를 릴리스 절차에 추가한다.
 
 ### 지금 해야 하는 단 하나
 
-고정된 만료일과 시스템 시각 결합을 제거해 120개 콘솔 회귀를 다시 전부 통과시키는 것이다. 이 작업이 끝나기 전에는 새 기능 확장보다 검증 기반 복구가 우선이다.
+승인된 계정으로 Fleet의 실제 login·quota 응답·재인증 경로를 live smoke로 확인하는 것이다. 현재 로컬 harness는 provider나 실제 계정 인증을 대신하지 않는다.
 
 ## 11. 근거 위치
 
@@ -301,6 +335,7 @@ dotnet run --project .\YeonsikPresence.Tests\YeonsikPresence.Tests.csproj -c Rel
 | 앱 생명주기와 UI 연결 | `YeonsikPresence/MainForm.cs` |
 | snapshot 조정과 실패 격리 | `YeonsikPresence/ControlTower/Services/ControlTowerCoordinator.cs` |
 | App Server와 상태 projection | `YeonsikPresence/ControlTower/Services/CodexAppServerClient.cs` |
+| Account Fleet domain | `YeonsikPresence/AccountFleet/` |
 | JSON-RPC transport | `YeonsikPresence/ControlTower/Services/JsonRpcTransport.cs` |
 | Discord projection과 RPC | `YeonsikPresence/ControlTower/Services/DiscordPresenceContentFormatter.cs`, `YeonsikPresence/Services/DiscordPresenceService.cs` |
 | 회귀·UI·live probe | `YeonsikPresence.Tests/` |

@@ -49,6 +49,18 @@ public sealed class ChatGptResetCreditClient :
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 ".codex")
             : Environment.ExpandEnvironmentVariables(configuredHome);
+        return CreateForCodexHome(codexHome);
+    }
+
+    public static ChatGptResetCreditClient CreateForCodexHome(
+        string codexHome)
+    {
+        if (string.IsNullOrWhiteSpace(codexHome))
+        {
+            throw new ArgumentException(
+                "Codex CODEX_HOME 경로가 필요합니다.",
+                nameof(codexHome));
+        }
 
         var handler = new HttpClientHandler
         {

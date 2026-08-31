@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using YeonsikPresence.AccountFleet.Models;
+using YeonsikPresence.AccountFleet.Services;
 using YeonsikPresence.ControlTower.Models;
 using YeonsikPresence.ControlTower.Services;
 
@@ -142,6 +144,45 @@ internal sealed class FakeJsonRpcTransport : IJsonRpcTransport
     // requiring tests to synthesize irrelevant process diagnostics.
     public void RaiseStderr(string line) => StderrReceived?.Invoke(line);
     public void RaiseFault(Exception exception) => Faulted?.Invoke(exception);
+}
+
+internal sealed class DelegateAccountQuotaReader : IAccountQuotaReader
+{
+    private readonly Func<CodexAccountProfile, CancellationToken, Task<AccountQuotaReadResult>>
+        _read;
+
+    public DelegateAccountQuotaReader(
+        Func<CodexAccountProfile, CancellationToken, Task<AccountQuotaReadResult>> read)
+    {
+        _read = read;
+    }
+
+    public Task<AccountQuotaReadResult> ReadAsync(
+        CodexAccountProfile profile,
+        CancellationToken cancellationToken = default) =>
+        _read(profile, cancellationToken);
+}
+
+internal sealed class StaticFleetResetCreditSource : IResetCreditSource
+{
+    private readonly ResetCreditCollection? _credits;
+
+    public StaticFleetResetCreditSource(
+        ResetCreditCollection? credits,
+        string status = "테스트 fallback")
+    {
+        _credits = credits;
+        Status = status;
+    }
+
+    public string Status { get; }
+
+    public Task<ResetCreditCollection?> GetResetCreditsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(_credits);
+    }
 }
 
 internal sealed class ThrowingControlTowerSource : IWorkSource, IUsageSource

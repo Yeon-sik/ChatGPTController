@@ -1,6 +1,9 @@
 ﻿using System.Drawing;
 using System.Net;
 using System.Text.Json;
+using YeonsikPresence.AccountFleet.Models;
+using YeonsikPresence.AccountFleet.Services;
+using YeonsikPresence.AccountFleet.Views;
 using YeonsikPresence.ControlTower.Models;
 using YeonsikPresence.ControlTower.Services;
 using YeonsikPresence.ControlTower.Views;
@@ -305,14 +308,14 @@ const string ratesJson = """
 {
   "rateLimits": {
     "limitId": "codex",
-    "primary": { "usedPercent": 25, "windowDurationMins": 15, "resetsAt": 1785452400 },
+    "primary": { "usedPercent": 25, "remainingPercent": 74, "windowDurationMins": 15, "resetsAt": 1785452400 },
     "secondary": null
   },
   "rateLimitsByLimitId": {
     "codex": {
       "limitId": "codex",
       "limitName": "Codex",
-      "primary": { "usedPercent": 25, "windowDurationMins": 15, "resetsAt": 1785452400 },
+      "primary": { "usedPercent": 25, "remainingPercent": 74, "windowDurationMins": 15, "resetsAt": 1785452400 },
       "secondary": { "usedPercent": 110, "windowDurationMins": 10080, "resetsAt": 1786057200 }
     },
     "codex_other": {
@@ -334,8 +337,8 @@ Check(
     "rate-limit JSON parsed");
 Check(rates?.EffectiveLimits.Count == 2, "multiple rate-limit buckets preserved");
 Check(
-    rates?.RateLimitsByLimitId?["codex"].Primary?.RemainingPercent == 75,
-    "rate-limit remaining percent calculated");
+    rates?.RateLimitsByLimitId?["codex"].Primary?.RemainingPercent == 74,
+    "server-reported rate-limit remaining percent is preserved");
 Check(
     rates?.RateLimitsByLimitId?["codex"].Secondary?.RemainingPercent == 0,
     "remaining percent lower clamp");
@@ -352,6 +355,516 @@ Check(rates?.ResetCredits?.AvailableCount == 2, "reset credit count parsed");
 Check(
     rates?.ResetCredits?.Credits?[0].ExpiresAtLocal is null,
     "null reset credit expiry preserved");
+
+const string accountIdentityJson = """
+{
+  "account": {
+    "id": "acct-reader-1",
+    "type": "chatgpt",
+    "email": "reader@example.com",
+    "planType": "pro"
+  }
+}
+""";
+Check(
+    CodexDataParser.TryParseAccount(
+        accountIdentityJson,
+        out var parsedAccount,
+        out _),
+    "account identity JSON parsed");
+Check(
+    parsedAccount?.AccountId == "acct-reader-1" &&
+    parsedAccount.Email == "reader@example.com" &&
+    parsedAccount.PlanType == "pro",
+    "account id, email, and plan metadata are preserved");
+Check(
+    CodexDataParser.TryParseAccount(
+        "{\"authenticated\":true,\"accountId\":\"flat-id\",\"email\":\"flat@example.com\",\"planType\":\"team\"}",
+        out var flatAccount,
+        out _) &&
+    flatAccount?.AccountId == "flat-id" &&
+    flatAccount.Email == "flat@example.com" &&
+    flatAccount.PlanType == "team",
+    "flat account metadata is preserved when the response has no nested account object");
+
+const string alternateTimestampRatesJson = """
+{
+  "rateLimits": {
+    "limitId": "codex",
+    "primary": {
+      "remainingPercent": 61,
+      "windowDurationMins": 300,
+      "resetsAt": "2026-09-01T00:00:00Z"
+    }
+  },
+  "rateLimitResetCredits": {
+    "availableCount": 1,
+    "credits": [
+      { "expiresAt": "2026-09-02T00:00:00Z" }
+    ]
+  }
+}
+""";
+Check(
+    CodexDataParser.TryParseRateLimits(
+        alternateTimestampRatesJson,
+        out var alternateTimestampRates,
+        out _),
+    "alternate rate-limit timestamp JSON parsed");
+Check(
+    alternateTimestampRates?.Fallback?.Primary?.RemainingPercent == 61 &&
+    alternateTimestampRates?.Fallback?.Primary?.ResetsAtUnixSeconds ==
+        DateTimeOffset.Parse(
+            "2026-09-01T00:00:00Z",
+            System.Globalization.CultureInfo.InvariantCulture)
+        .ToUnixTimeSeconds(),
+    "reported remaining percent and ISO reset timestamp are preserved");
+Check(
+    alternateTimestampRates?.ResetCredits?.Credits?[0].ExpiresAtUnixSeconds ==
+        DateTimeOffset.Parse(
+            "2026-09-02T00:00:00Z",
+            System.Globalization.CultureInfo.InvariantCulture)
+        .ToUnixTimeSeconds(),
+    "official reset-credit ISO expiry is preserved exactly");
+
+var fleetRegistryRoot = Path.Combine(
+    Path.GetTempPath(),
+    $"YeonsikPresence-account-fleet-{Guid.NewGuid():N}");
+try
+{
+    var registry = new AccountRegistry(fleetRegistryRoot);
+    var profileOne = registry.CreatePendingProfile(
+        DateTimeOffset.Parse(
+            "2026-08-31T01:00:00+09:00",
+            System.Globalization.CultureInfo.InvariantCulture));
+    var profileTwo = registry.CreatePendingProfile(
+        DateTimeOffset.Parse(
+            "2026-08-31T01:01:00+09:00",
+            System.Globalization.CultureInfo.InvariantCulture));
+    var firstBinding = registry.BindAuthenticatedAccount(
+        profileOne.ProfileId,
+        new AccountSnapshot
+        {
+            Authenticated = true,
+            AccountId = "fleet-account-one",
+            Email = "one@example.com",
+            PlanType = "plus"
+        });
+    var duplicateBinding = registry.BindAuthenticatedAccount(
+        profileTwo.ProfileId,
+        new AccountSnapshot
+        {
+            Authenticated = true,
+            AccountId = "fleet-account-one",
+            Email = "one@example.com",
+            PlanType = "plus"
+        });
+    Check(
+        firstBinding.Status == AccountBindingStatus.Bound &&
+        !string.IsNullOrWhiteSpace(firstBinding.Profile?.IdentityFingerprint),
+        "registry binds an authenticated account to a stable profile identity");
+    Check(
+        duplicateBinding.Status == AccountBindingStatus.Duplicate &&
+        duplicateBinding.ExistingProfile?.ProfileId == profileOne.ProfileId,
+        "registry detects same-account re-registration without display-name matching");
+
+    var emailOnlyProfile = registry.CreatePendingProfile();
+    var emailOnlyBinding = registry.BindAuthenticatedAccount(
+        emailOnlyProfile.ProfileId,
+        new AccountSnapshot
+        {
+            Authenticated = true,
+            Email = "upgrade@example.com"
+        });
+    var accountIdUpgrade = registry.BindAuthenticatedAccount(
+        emailOnlyProfile.ProfileId,
+        new AccountSnapshot
+        {
+            Authenticated = true,
+            AccountId = "upgrade-account-id",
+            Email = "upgrade@example.com"
+        });
+    var upgradedDuplicateProfile = registry.CreatePendingProfile();
+    var upgradedDuplicate = registry.BindAuthenticatedAccount(
+        upgradedDuplicateProfile.ProfileId,
+        new AccountSnapshot
+        {
+            Authenticated = true,
+            AccountId = "upgrade-account-id",
+            Email = "upgrade@example.com"
+        });
+    Check(
+        emailOnlyBinding.Status == AccountBindingStatus.Bound &&
+        accountIdUpgrade.Status == AccountBindingStatus.Bound &&
+        accountIdUpgrade.Profile?.AccountId == "upgrade-account-id" &&
+        upgradedDuplicate.Status == AccountBindingStatus.Duplicate,
+        "email-only identity upgrades to account ID without creating a duplicate profile");
+    Check(
+        registry.RemoveProfile(emailOnlyProfile.ProfileId, deleteHome: true) &&
+        registry.RemoveProfile(upgradedDuplicateProfile.ProfileId, deleteHome: true),
+        "temporary identity-upgrade profiles can be removed with their isolated homes");
+    Check(
+        registry.TryRenameProfile(profileOne.ProfileId, "Primary account") &&
+        registry.TryMoveProfile(profileTwo.ProfileId, -1) &&
+        registry.Profiles[0].ProfileId == profileTwo.ProfileId,
+        "registry supports rename and persistent sort-order changes");
+    var registryJson = await File.ReadAllTextAsync(registry.RegistryPath);
+    Check(
+        registryJson.Contains("identityFingerprint", StringComparison.Ordinal) &&
+        !registryJson.Contains("access_token", StringComparison.OrdinalIgnoreCase) &&
+        !registryJson.Contains("refresh_token", StringComparison.OrdinalIgnoreCase) &&
+        !registryJson.Contains("cookie", StringComparison.OrdinalIgnoreCase),
+        "account registry persists metadata without credentials or cookies");
+    var reloadedRegistry = new AccountRegistry(fleetRegistryRoot);
+    Check(
+        reloadedRegistry.Profiles.Count == 2 &&
+        reloadedRegistry.Profiles[0].ProfileId == profileTwo.ProfileId &&
+        reloadedRegistry.Profiles[1].DisplayName == "Primary account",
+        "account registry roundtrip preserves UUIDs and display order");
+    Check(
+        reloadedRegistry.Profiles.All(profile =>
+            Path.GetFullPath(profile.CodexHomePath)
+                .StartsWith(
+                    Path.GetFullPath(fleetRegistryRoot),
+                    StringComparison.OrdinalIgnoreCase)),
+        "all persisted Codex homes remain inside the fleet root");
+
+    var windowNow = DateTimeOffset.Parse(
+        "2026-08-31T02:00:00+09:00",
+        System.Globalization.CultureInfo.InvariantCulture);
+    var reversedWindowRates = new RateLimitCollection
+    {
+        RateLimitsByLimitId = new Dictionary<string, RateLimitSnapshot>
+        {
+            ["codex"] = new RateLimitSnapshot
+            {
+                LimitId = "codex",
+                Primary = new RateLimitWindow
+                {
+                    UsedPercent = 8,
+                    WindowDurationMins = QuotaWindowMapper.WeeklyWindowMinutes,
+                    ResetsAtUnixSeconds = windowNow.AddDays(2).ToUnixTimeSeconds()
+                },
+                Secondary = new RateLimitWindow
+                {
+                    UsedPercent = 12,
+                    WindowDurationMins = QuotaWindowMapper.FiveHourWindowMinutes,
+                    ResetsAtUnixSeconds = windowNow.AddHours(4).ToUnixTimeSeconds()
+                }
+            }
+        }
+    };
+    var fiveHourWindow = QuotaWindowMapper.Find(
+        reversedWindowRates,
+        QuotaWindowKind.FiveHour);
+    var weeklyWindow = QuotaWindowMapper.Find(
+        reversedWindowRates,
+        QuotaWindowKind.Weekly);
+    Check(
+        fiveHourWindow?.WindowDurationMins ==
+            QuotaWindowMapper.FiveHourWindowMinutes &&
+        fiveHourWindow.UsedPercent == 12 &&
+        weeklyWindow?.WindowDurationMins ==
+            QuotaWindowMapper.WeeklyWindowMinutes &&
+        weeklyWindow.UsedPercent == 8,
+        "five-hour and weekly windows are classified by server duration, not field position");
+
+    var movingResetFirst = QuotaWindowMapper.Find(
+        new RateLimitCollection
+        {
+            Fallback = new RateLimitSnapshot
+            {
+                LimitId = "codex",
+                Primary = new RateLimitWindow
+                {
+                    UsedPercent = 0,
+                    WindowDurationMins = QuotaWindowMapper.FiveHourWindowMinutes,
+                    ResetsAtUnixSeconds = windowNow.AddHours(5).ToUnixTimeSeconds()
+                }
+            }
+        },
+        QuotaWindowKind.FiveHour);
+    var movingResetSecond = QuotaWindowMapper.Find(
+        new RateLimitCollection
+        {
+            Fallback = new RateLimitSnapshot
+            {
+                LimitId = "codex",
+                Primary = new RateLimitWindow
+                {
+                    UsedPercent = 0,
+                    WindowDurationMins = QuotaWindowMapper.FiveHourWindowMinutes,
+                    ResetsAtUnixSeconds = windowNow.AddHours(5).AddMinutes(1).ToUnixTimeSeconds()
+                }
+            }
+        },
+        QuotaWindowKind.FiveHour,
+        movingResetFirst);
+    Check(
+        movingResetSecond?.ResetTimingState ==
+            QuotaResetTimingState.NotStartedUnknown &&
+        movingResetSecond.ResetsAt is null &&
+        movingResetSecond.ResetTimingNote ==
+            "미개시 / 초기화 시각 미확정",
+        "moving unused reset timestamps remain semantically unknown");
+
+    var appServerTransport = new FakeJsonRpcTransport((method, _) =>
+        method switch
+        {
+            "account/read" => Json(accountIdentityJson),
+            "account/rateLimits/read" => Json("""
+            {
+              "rateLimits": {
+                "limitId": "codex",
+                "primary": {
+                  "usedPercent": 20,
+                  "windowDurationMins": 300,
+                  "resetsAt": 1788170400
+                }
+              }
+            }
+            """),
+            _ => Json("{}")
+        });
+    var quotaReader = new AccountQuotaAppServerClient(
+        (_, _) => Task.FromResult<IJsonRpcTransport>(appServerTransport));
+    var quotaReaderResult = await quotaReader.ReadAsync(profileOne);
+    Check(
+        quotaReaderResult.Account?.AccountId == "acct-reader-1" &&
+        quotaReaderResult.RateLimits?.Fallback?.LimitId == "codex" &&
+        appServerTransport.Requests.Select(request => request.Method).SequenceEqual(
+            ["initialize", "account/read", "account/rateLimits/read"]),
+        "fleet App Server reader calls only account and rate-limit APIs");
+    var isolatedStartInfo = new CodexCliCommand(
+        "fake-codex",
+        "fake-codex",
+        Array.Empty<string>())
+        .CreateStartInfo(["app-server"], profileOne.CodexHomePath);
+    var interactiveStartInfo = new CodexCliCommand(
+        "fake-codex",
+        "fake-codex",
+        Array.Empty<string>())
+        .CreateInteractiveStartInfo(["login"], profileOne.CodexHomePath);
+    Check(
+        isolatedStartInfo.Environment["CODEX_HOME"] == profileOne.CodexHomePath &&
+        interactiveStartInfo.Environment["CODEX_HOME"] == profileOne.CodexHomePath &&
+        !interactiveStartInfo.CreateNoWindow &&
+        !interactiveStartInfo.RedirectStandardInput,
+        "fleet app-server and login processes receive only their profile CODEX_HOME");
+
+    var fleetProfileThree = registry.CreatePendingProfile();
+    var officialCredits = new ResetCreditCollection
+    {
+        AvailableCount = 4,
+        Credits =
+        [
+            new ResetCreditSnapshot
+            {
+                Status = "available",
+                ExpiresAtUnixSeconds = windowNow.AddDays(1).ToUnixTimeSeconds()
+            }
+        ]
+    };
+    var officialReader = new DelegateAccountQuotaReader((profile, cancellationToken) =>
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(new AccountQuotaReadResult
+        {
+            Account = new AccountSnapshot
+            {
+                Authenticated = true,
+                AccountId = profile.ProfileId == profileOne.ProfileId
+                    ? "fleet-account-one"
+                    : $"fleet-{profile.ProfileId:N}",
+                Email = profile.ProfileId == profileOne.ProfileId
+                    ? "one@example.com"
+                    : "three@example.com",
+                PlanType = "pro"
+            },
+            RateLimits = new RateLimitCollection
+            {
+                RateLimitsByLimitId = new Dictionary<string, RateLimitSnapshot>
+                {
+                    ["codex"] = new RateLimitSnapshot
+                    {
+                        LimitId = "codex",
+                        Primary = new RateLimitWindow
+                        {
+                            UsedPercent = 25,
+                            WindowDurationMins = 300,
+                            ResetsAtUnixSeconds = windowNow.AddHours(2).ToUnixTimeSeconds()
+                        },
+                        Secondary = new RateLimitWindow
+                        {
+                            UsedPercent = 40,
+                            WindowDurationMins = 10080,
+                            ResetsAtUnixSeconds = windowNow.AddDays(3).ToUnixTimeSeconds()
+                        }
+                    }
+                },
+                ResetCredits = profile.ProfileId == profileOne.ProfileId
+                    ? officialCredits
+                    : null
+            }
+        });
+    });
+    var fallbackCalls = 0;
+    await using (var fleetCoordinator = new MultiAccountQuotaCoordinator(
+                     registry,
+                     officialReader,
+                     _ =>
+                     {
+                         Interlocked.Increment(ref fallbackCalls);
+                         return new StaticFleetResetCreditSource(
+                             new ResetCreditCollection
+                             {
+                                 AvailableCount = 9,
+                                 Credits =
+                                 [
+                                     new ResetCreditSnapshot
+                                     {
+                                         Status = "available",
+                                         ExpiresAtUnixSeconds = windowNow.AddDays(4).ToUnixTimeSeconds()
+                                     }
+                                 ]
+                             });
+                     },
+                     maxConcurrentQueries: 2,
+                     nowProvider: () => windowNow))
+    {
+        await fleetCoordinator.RefreshAsync();
+        var officialAccount = fleetCoordinator.Current.Accounts
+            .Single(account => account.Profile.ProfileId == profileOne.ProfileId);
+        Check(
+            officialAccount.ResetCredits?.AvailableCount == 4 &&
+            officialAccount.ResetCreditSource ==
+                ResetCreditDataSource.OfficialAppServer &&
+            fallbackCalls == 2,
+            "official reset-credit data wins and fallback is used only for missing details");
+        Check(
+            officialAccount.FiveHour?.WindowDurationMins == 300 &&
+            officialAccount.Weekly?.WindowDurationMins == 10080,
+            "fleet snapshot exposes duration-classified five-hour and weekly quotas");
+    }
+
+    var boundedRegistryRoot = Path.Combine(
+        Path.GetTempPath(),
+        $"YeonsikPresence-account-fleet-bounded-{Guid.NewGuid():N}");
+    try
+    {
+        var boundedRegistry = new AccountRegistry(boundedRegistryRoot);
+        for (var index = 0; index < 8; index++)
+        {
+            boundedRegistry.CreatePendingProfile();
+        }
+
+        var activeQueries = 0;
+        var maxObservedQueries = 0;
+        var boundedReader = new DelegateAccountQuotaReader(
+            async (profile, cancellationToken) =>
+            {
+                var active = Interlocked.Increment(ref activeQueries);
+                while (true)
+                {
+                    var previousMaximum = Volatile.Read(ref maxObservedQueries);
+                    if (active <= previousMaximum ||
+                        Interlocked.CompareExchange(
+                            ref maxObservedQueries,
+                            active,
+                            previousMaximum) == previousMaximum)
+                    {
+                        break;
+                    }
+                }
+
+                try
+                {
+                    await Task.Delay(25, cancellationToken);
+                    return new AccountQuotaReadResult
+                    {
+                        Account = new AccountSnapshot
+                        {
+                            Authenticated = true,
+                            AccountId = $"bounded-{profile.ProfileId:N}",
+                            Email = $"{profile.ProfileId:N}@example.com"
+                        }
+                    };
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref activeQueries);
+                }
+            });
+        await using var boundedCoordinator = new MultiAccountQuotaCoordinator(
+            boundedRegistry,
+            boundedReader,
+            maxConcurrentQueries: 2,
+            nowProvider: () => windowNow);
+        await boundedCoordinator.RefreshAsync();
+        Check(
+            maxObservedQueries <= 2 &&
+            boundedCoordinator.Current.Accounts.Count == 8 &&
+            boundedCoordinator.Current.Diagnostics.MaxConcurrentQueries == 2,
+            "fleet polling bounds concurrent account reads while retaining all profiles");
+    }
+    finally
+    {
+        if (Directory.Exists(boundedRegistryRoot))
+        {
+            Directory.Delete(boundedRegistryRoot, recursive: true);
+        }
+    }
+
+    var identityRegistryRoot = Path.Combine(
+        Path.GetTempPath(),
+        $"YeonsikPresence-account-fleet-identity-{Guid.NewGuid():N}");
+    try
+    {
+        var identityRegistry = new AccountRegistry(identityRegistryRoot);
+        var identityProfile = identityRegistry.CreatePendingProfile();
+        var identityReader = new DelegateAccountQuotaReader(
+            (_, _) => Task.FromResult(new AccountQuotaReadResult
+            {
+                Account = new AccountSnapshot { Authenticated = true },
+                RateLimits = new RateLimitCollection
+                {
+                    Fallback = new RateLimitSnapshot
+                    {
+                        LimitId = "codex",
+                        Primary = new RateLimitWindow
+                        {
+                            UsedPercent = 25,
+                            WindowDurationMins = 300
+                        }
+                    }
+                }
+            }));
+        await using var identityCoordinator = new MultiAccountQuotaCoordinator(
+            identityRegistry,
+            identityReader,
+            nowProvider: () => windowNow);
+        await identityCoordinator.RefreshAsync();
+        var identitySnapshot = identityCoordinator.Current.Accounts.Single();
+        Check(
+            identitySnapshot.Status == AccountFleetStatus.IdentityUnavailable &&
+            identityRegistry.Find(identityProfile.ProfileId)?.IsPending == true,
+            "missing stable account identity fails closed without registering the profile");
+    }
+    finally
+    {
+        if (Directory.Exists(identityRegistryRoot))
+        {
+            Directory.Delete(identityRegistryRoot, recursive: true);
+        }
+    }
+}
+finally
+{
+    if (Directory.Exists(fleetRegistryRoot))
+    {
+        Directory.Delete(fleetRegistryRoot, recursive: true);
+    }
+}
 
 var resetCreditAuthDirectory = Path.Combine(
     Path.GetTempPath(),
@@ -1285,11 +1798,15 @@ var tabShell = await StaTest.RunAsync(() =>
         Count = tabs?.TabPages.Count ?? 0,
         FirstName = tabs?.TabPages[0].Text,
         SecondName = tabs?.TabPages[1].Text,
+        ThirdName = tabs?.TabPages[2].Text,
         SelectedIndex = tabs?.SelectedIndex,
         HasControlTower = tabs?.TabPages[0].Controls
             .OfType<ControlTowerView>()
             .Any() == true,
-        HasOriginalDiscordRoot = tabs?.TabPages[1].Controls
+        HasAccountFleet = tabs?.TabPages[1].Controls
+            .OfType<YeonsikPresence.AccountFleet.Views.AccountFleetView>()
+            .Any() == true,
+        HasOriginalDiscordRoot = tabs?.TabPages[2].Controls
             .OfType<TableLayoutPanel>()
             .Any() == true,
         HasMinimalModeButton = Descendants(form)
@@ -1298,20 +1815,103 @@ var tabShell = await StaTest.RunAsync(() =>
     };
 });
 Check(
-    tabShell.Count == 2 &&
-    tabShell.FirstName == "관제탑" &&
-    tabShell.SecondName == "디스코드 송신" &&
+    tabShell.Count == 3 &&
+    tabShell.FirstName == "작업 관제탑" &&
+    tabShell.SecondName == "계정 Fleet" &&
+    tabShell.ThirdName == "디스코드 송신" &&
     tabShell.SelectedIndex == 0,
-    "main form opens with ordered two-tab shell");
+    "main form opens with ordered work/fleet/Discord shell");
 Check(
     tabShell.HasControlTower,
-    "control tower view is hosted in first tab");
+    "work control tower view is hosted in first tab");
+Check(
+    tabShell.HasAccountFleet,
+    "account fleet view is hosted in second tab");
 Check(
     tabShell.HasOriginalDiscordRoot,
-    "original Discord root layout is hosted in second tab");
+    "original Discord root layout is hosted in third tab");
 Check(
     tabShell.HasMinimalModeButton,
     "main form exposes the minimal-mode action");
+
+var fleetCardRendered = await StaTest.RunAsync(() =>
+{
+    using var view = new AccountFleetView();
+    view.Render(new AccountFleetSnapshot
+    {
+        Accounts =
+        [
+            new QuotaAccountSnapshot
+            {
+                Profile = new CodexAccountProfile
+                {
+                    ProfileId = Guid.NewGuid(),
+                    DisplayName = "Billing account"
+                },
+                Account = new AccountSnapshot
+                {
+                    Authenticated = true,
+                    Email = "billing@example.com",
+                    PlanType = "pro"
+                },
+                FiveHour = new QuotaWindowSnapshot
+                {
+                    Kind = QuotaWindowKind.FiveHour,
+                    WindowDurationMins = 300,
+                    UsedPercent = 35,
+                    RemainingPercent = 65,
+                    ResetsAt = DateTimeOffset.Now.AddHours(2),
+                    ResetTimingState = QuotaResetTimingState.Exact
+                },
+                Weekly = new QuotaWindowSnapshot
+                {
+                    Kind = QuotaWindowKind.Weekly,
+                    WindowDurationMins = 10080,
+                    UsedPercent = 10,
+                    RemainingPercent = 90,
+                    ResetTimingState = QuotaResetTimingState.NotStartedUnknown,
+                    ResetTimingNote = "미개시 / 초기화 시각 미확정"
+                },
+                ResetCredits = new ResetCreditCollection
+                {
+                    AvailableCount = 2,
+                    Credits =
+                    [
+                        new ResetCreditSnapshot
+                        {
+                            ExpiresAtUnixSeconds =
+                                DateTimeOffset.Now.AddDays(2).ToUnixTimeSeconds()
+                        }
+                    ]
+                },
+                Status = AccountFleetStatus.AuthenticationRequired,
+                StatusDetail = "HTTP 401"
+            }
+        ]
+    });
+    var labels = Descendants(view)
+        .OfType<Label>()
+        .Select(label => label.Text)
+        .ToArray();
+    var buttons = Descendants(view)
+        .OfType<Button>()
+        .Select(button => button.Text)
+        .ToArray();
+    var groups = Descendants(view)
+        .OfType<GroupBox>()
+        .Select(group => group.Text)
+        .ToArray();
+    return labels.Contains("5시간 Codex 한도") &&
+           labels.Any(label => label.Contains("미개시 / 초기화 시각 미확정", StringComparison.Ordinal)) &&
+           buttons.Contains("+ 계정 추가") &&
+           buttons.Contains("다시 로그인") &&
+           buttons.Contains("이름 변경") &&
+           buttons.Contains("제거") &&
+           groups.Contains("Billing account");
+});
+Check(
+    fleetCardRendered,
+    "account fleet card renders quota, reset semantics, and account actions");
 
 var authenticatedAccountRendered = await StaTest.RunAsync(() =>
 {

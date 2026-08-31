@@ -3,13 +3,16 @@ namespace YeonsikPresence.ControlTower.Models;
 public sealed record RateLimitWindow
 {
     public double? UsedPercent { get; init; }
+    public double? ReportedRemainingPercent { get; init; }
     public long? WindowDurationMins { get; init; }
     public long? ResetsAtUnixSeconds { get; init; }
 
     public double? RemainingPercent =>
-        UsedPercent is double used
-            ? Math.Clamp(100d - used, 0d, 100d)
-            : null;
+        ReportedRemainingPercent is double remaining
+            ? Math.Clamp(remaining, 0d, 100d)
+            : UsedPercent is double used
+                ? Math.Clamp(100d - used, 0d, 100d)
+                : null;
 
     public long? WindowDurationMinutes => WindowDurationMins;
     public long? ResetsAt => ResetsAtUnixSeconds;
