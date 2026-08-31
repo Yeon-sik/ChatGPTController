@@ -53,10 +53,13 @@ public static class CodexDataParser
             "requiresOpenaiAuth",
             "requiresOpenAIAuth");
         var authMode = ReadStringProperty(payload, "authMode");
+        var accountId = ReadStringProperty(payload, "accountId", "id");
         var planType = ReadStringProperty(payload, "planType");
-        string? email = null;
-        string? accountType = null;
-        bool? usesCodexManagedCredentials = null;
+        var email = ReadStringProperty(payload, "email");
+        var accountType = ReadStringProperty(payload, "accountType", "type");
+        var usesCodexManagedCredentials = ReadBooleanProperty(
+            payload,
+            "usesCodexManagedCredentials");
 
         if (TryGetProperty(payload, out var accountElement, "account"))
         {
@@ -67,11 +70,15 @@ public static class CodexDataParser
             else if (accountElement.ValueKind == JsonValueKind.Object)
             {
                 authenticated ??= true;
-                accountType = ReadStringProperty(accountElement, "type");
+                accountId ??= ReadStringProperty(
+                    accountElement,
+                    "accountId",
+                    "id");
+                accountType ??= ReadStringProperty(accountElement, "type");
                 authMode ??= accountType;
                 planType ??= ReadStringProperty(accountElement, "planType");
-                email = ReadStringProperty(accountElement, "email");
-                usesCodexManagedCredentials = ReadBooleanProperty(
+                email ??= ReadStringProperty(accountElement, "email");
+                usesCodexManagedCredentials ??= ReadBooleanProperty(
                     accountElement,
                     "usesCodexManagedCredentials");
             }
@@ -80,11 +87,12 @@ public static class CodexDataParser
         {
             // Also accept the account object itself rather than the response wrapper.
             authenticated ??= true;
-            accountType = ReadStringProperty(payload, "type");
+            accountId ??= ReadStringProperty(payload, "accountId", "id");
+            accountType ??= ReadStringProperty(payload, "type");
             authMode ??= accountType;
             planType ??= ReadStringProperty(payload, "planType");
-            email = ReadStringProperty(payload, "email");
-            usesCodexManagedCredentials = ReadBooleanProperty(
+            email ??= ReadStringProperty(payload, "email");
+            usesCodexManagedCredentials ??= ReadBooleanProperty(
                 payload,
                 "usesCodexManagedCredentials");
         }
@@ -94,6 +102,7 @@ public static class CodexDataParser
             Authenticated = authenticated,
             RequiresOpenAiAuth = requiresOpenAiAuth,
             AuthMode = authMode,
+            AccountId = accountId,
             PlanType = planType,
             Email = email,
             AccountType = accountType,
@@ -139,8 +148,12 @@ public static class CodexDataParser
         }
 
         RateLimitSnapshot? fallback = null;
+        JsonElement rateLimitElement = default;
+        var hasRateLimitElement = false;
         if (TryGetProperty(payload, out var fallbackElement, "rateLimits", "rateLimit"))
         {
+            rateLimitElement = fallbackElement;
+            hasRateLimitElement = true;
             if (fallbackElement.ValueKind == JsonValueKind.Object)
             {
                 fallback = ParseRateLimitSnapshot(fallbackElement);
@@ -198,11 +211,25 @@ public static class CodexDataParser
         }
 
         ResetCreditCollection? resetCredits = null;
-        if (TryGetProperty(
+        var hasResetCreditElement = TryGetProperty(
                 payload,
                 out var resetCreditsElement,
                 "rateLimitResetCredits",
-                "resetCredits"))
+                "resetCredits",
+                "reset_credits");
+        if (!hasResetCreditElement &&
+            hasRateLimitElement &&
+            rateLimitElement.ValueKind == JsonValueKind.Object)
+        {
+            hasResetCreditElement = TryGetProperty(
+                rateLimitElement,
+                out resetCreditsElement,
+                "rateLimitResetCredits",
+                "resetCredits",
+                "reset_credits");
+        }
+
+        if (hasResetCreditElement)
         {
             if (resetCreditsElement.ValueKind == JsonValueKind.Object)
             {
@@ -555,12 +582,17 @@ public static class CodexDataParser
         return new RateLimitWindow
         {
             UsedPercent = ReadDoubleProperty(element, "usedPercent"),
+            ReportedRemainingPercent = ReadPercentageProperty(
+                element,
+                "remainingPercent"),
             WindowDurationMins = ReadInt64Property(
                 element,
                 "windowDurationMins",
                 "windowDurationMinutes",
                 "windowMinutes"),
-            ResetsAtUnixSeconds = ReadInt64Property(element, "resetsAt")
+            ResetsAtUnixSeconds = ReadTimestampAsUnixSeconds(
+                element,
+                "resetsAt")
         };
     }
 
@@ -597,14 +629,21 @@ public static class CodexDataParser
             Limit = ReadStringProperty(element, "limit"),
             Used = ReadStringProperty(element, "used"),
             RemainingPercent = ReadDoubleProperty(element, "remainingPercent"),
-            ResetsAtUnixSeconds = ReadInt64Property(element, "resetsAt")
+            ResetsAtUnixSeconds = ReadTimestampAsUnixSeconds(
+                element,
+                "resetsAt")
         };
     }
 
     private static ResetCreditCollection ParseResetCreditCollection(JsonElement element)
     {
         IReadOnlyList<ResetCreditSnapshot>? credits = null;
-        if (TryGetProperty(element, out var creditsElement, "credits")
+        if (TryGetProperty(
+                element,
+                out var creditsElement,
+                "credits",
+                "resetCredits",
+                "reset_credits")
             && creditsElement.ValueKind == JsonValueKind.Array)
         {
             var parsed = new List<ResetCreditSnapshot>();
@@ -618,8 +657,12 @@ public static class CodexDataParser
                 parsed.Add(new ResetCreditSnapshot
                 {
                     Status = ReadStringProperty(item, "status"),
-                    GrantedAtUnixSeconds = ReadInt64Property(item, "grantedAt"),
-                    ExpiresAtUnixSeconds = ReadInt64Property(item, "expiresAt"),
+                    GrantedAtUnixSeconds = ReadTimestampAsUnixSeconds(
+                        item,
+                        "grantedAt"),
+                    ExpiresAtUnixSeconds = ReadTimestampAsUnixSeconds(
+                        item,
+                        "expiresAt"),
                     Title = ReadStringProperty(item, "title")
                 });
             }
@@ -917,6 +960,19 @@ public static class CodexDataParser
         }
 
         return ReadDateTimeOffset(value);
+    }
+
+    private static long? ReadTimestampAsUnixSeconds(
+        JsonElement element,
+        params string[] names)
+    {
+        var numeric = ReadInt64Property(element, names);
+        if (numeric is not null)
+        {
+            return numeric;
+        }
+
+        return ReadDateTimeOffsetProperty(element, names)?.ToUnixTimeSeconds();
     }
 
     private static DateTimeOffset? ReadDateTimeOffset(JsonElement value)

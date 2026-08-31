@@ -4,12 +4,19 @@ using System.Text.Json;
 
 namespace YeonsikPresence.ControlTower.Services;
 
-public sealed class JsonRpcTransport : IJsonRpcTransport
+public sealed class JsonRpcTransport : IJsonRpcTransport, IHardStopJsonRpcTransport
 {
+    private static readonly TimeSpan DefaultProcessShutdownTimeout =
+        TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan MinimumForceKillConfirmationTimeout =
+        TimeSpan.FromMilliseconds(500);
+    private const double GracefulShutdownBudgetFraction = 0.45;
     private readonly TextReader _reader;
     private readonly TextWriter _writer;
     private readonly TextReader? _stderr;
     private readonly Func<ValueTask>? _stopAsync;
+    private readonly Func<TimeSpan, CancellationToken, Task<bool>>?
+        _stopWithResultAsync;
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> _pending = new();
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
@@ -23,12 +30,15 @@ public sealed class JsonRpcTransport : IJsonRpcTransport
         TextReader reader,
         TextWriter writer,
         TextReader? stderr = null,
-        Func<ValueTask>? stopAsync = null)
+        Func<ValueTask>? stopAsync = null,
+        Func<TimeSpan, CancellationToken, Task<bool>>?
+            stopWithResultAsync = null)
     {
         _reader = reader;
         _writer = writer;
         _stderr = stderr;
         _stopAsync = stopAsync;
+        _stopWithResultAsync = stopWithResultAsync;
     }
 
     public bool IsRunning =>
@@ -43,12 +53,23 @@ public sealed class JsonRpcTransport : IJsonRpcTransport
     public static Task<JsonRpcTransport> StartProcessAsync(
         CodexCliCommand command,
         IEnumerable<string> arguments,
+        CancellationToken cancellationToken = default) =>
+        StartProcessAsync(
+            command,
+            arguments,
+            codexHomePath: null,
+            cancellationToken: cancellationToken);
+
+    public static Task<JsonRpcTransport> StartProcessAsync(
+        CodexCliCommand command,
+        IEnumerable<string> arguments,
+        string? codexHomePath,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var process = new Process
         {
-            StartInfo = command.CreateStartInfo(arguments),
+            StartInfo = command.CreateStartInfo(arguments, codexHomePath),
             EnableRaisingEvents = true
         };
 
@@ -70,32 +91,23 @@ public sealed class JsonRpcTransport : IJsonRpcTransport
             process.StandardError,
             async () =>
             {
-                try
+                if (!await StopProcessAsync(
+                            process,
+                            DefaultProcessShutdownTimeout,
+                            CancellationToken.None)
+                        .ConfigureAwait(false))
                 {
-                    process.StandardInput.Close();
-                    if (!process.HasExited)
-                    {
-                        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                        try
-                        {
-                            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            if (!process.HasExited)
-                                process.Kill(entireProcessTree: true);
-                        }
-                    }
+                    throw new InvalidOperationException(
+                        "Codex App Server 프로세스 종료를 확인하지 못했습니다.");
                 }
-                catch
-                {
-                    // Shutdown is best effort; pending requests are completed below.
-                }
-                finally
-                {
-                    process.Dispose();
-                }
-            });
+
+                process.Dispose();
+            },
+            (timeout, stopCancellationToken) =>
+                StopProcessAsync(
+                    process,
+                    timeout,
+                    stopCancellationToken));
 
         return Task.FromResult(transport);
     }
@@ -167,6 +179,64 @@ public sealed class JsonRpcTransport : IJsonRpcTransport
                 ["params"] = parameters ?? new { }
             },
             cancellationToken);
+    }
+
+    public async Task<bool> HardStopAsync(
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        if (timeout <= TimeSpan.Zero || timeout == Timeout.InfiniteTimeSpan)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeout));
+        }
+
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return true;
+        }
+
+        _lifetime.Cancel();
+        if (_stopWithResultAsync is not null)
+        {
+            try
+            {
+                return await _stopWithResultAsync(
+                        timeout,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+                when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        try
+        {
+            await DisposeAsync()
+                .AsTask()
+                .WaitAsync(timeout, cancellationToken)
+                .ConfigureAwait(false);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private async Task WriteMessageAsync(object message, CancellationToken cancellationToken)
@@ -332,14 +402,12 @@ public sealed class JsonRpcTransport : IJsonRpcTransport
         {
             if (_readTask is not null)
             {
-                try { await _readTask.ConfigureAwait(false); }
-                catch { }
+                await AwaitShutdownTaskAsync(_readTask).ConfigureAwait(false);
             }
 
             if (_stderrTask is not null)
             {
-                try { await _stderrTask.ConfigureAwait(false); }
-                catch { }
+                await AwaitShutdownTaskAsync(_stderrTask).ConfigureAwait(false);
             }
 
             CompletePending(new ObjectDisposedException(nameof(JsonRpcTransport)));
@@ -348,6 +416,153 @@ public sealed class JsonRpcTransport : IJsonRpcTransport
             _reader.Dispose();
             _writer.Dispose();
             _stderr?.Dispose();
+        }
+    }
+
+    private static async Task<bool> StopProcessAsync(
+        Process process,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
+        var boundedTimeout = timeout <= TimeSpan.Zero ||
+                             timeout == Timeout.InfiniteTimeSpan
+            ? DefaultProcessShutdownTimeout
+            : timeout;
+        var stopwatch = Stopwatch.StartNew();
+
+        try
+        {
+            process.StandardInput.Close();
+        }
+        catch (Exception)
+        {
+            // The process may already have closed stdin while shutting down.
+        }
+
+        if (HasExited(process))
+        {
+            return true;
+        }
+
+        var gracefulBudget = CalculateGracefulShutdownBudget(boundedTimeout);
+        await WaitForProcessExitAsync(
+                process,
+                gracefulBudget,
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (HasExited(process))
+        {
+            return true;
+        }
+
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+        }
+
+        // Keep a meaningful confirmation window after force-kill. For very
+        // short caller budgets this can extend the absolute wait by at most
+        // the minimum confirmation window, but it avoids treating a 1 ms
+        // observation as proof that the process tree is gone.
+        var forceKillConfirmationBudget = RemainingAtLeast(
+            boundedTimeout,
+            stopwatch,
+            MinimumForceKillConfirmationTimeout);
+        await WaitForProcessExitAsync(
+                process,
+                forceKillConfirmationBudget,
+                cancellationToken)
+            .ConfigureAwait(false);
+        return HasExited(process);
+    }
+
+    private static async Task WaitForProcessExitAsync(
+        Process process,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
+        if (timeout <= TimeSpan.Zero || HasExited(process))
+        {
+            return;
+        }
+
+        using var timeoutCancellation =
+            CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCancellation.CancelAfter(timeout);
+        try
+        {
+            await process.WaitForExitAsync(timeoutCancellation.Token)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (
+            timeoutCancellation.IsCancellationRequested)
+        {
+            // The caller performs the bounded force-kill step after this.
+        }
+        catch (InvalidOperationException)
+        {
+            // The process exited between the checks.
+        }
+    }
+
+    private static TimeSpan CalculateGracefulShutdownBudget(TimeSpan timeout)
+    {
+        var proportionalTicks = (long)(timeout.Ticks *
+                                        GracefulShutdownBudgetFraction);
+        var forceKillReserveTicks = Math.Max(
+            0,
+            timeout.Ticks - MinimumForceKillConfirmationTimeout.Ticks);
+        return TimeSpan.FromTicks(Math.Min(
+            proportionalTicks,
+            forceKillReserveTicks));
+    }
+
+    private static TimeSpan RemainingAtLeast(
+        TimeSpan timeout,
+        Stopwatch stopwatch,
+        TimeSpan minimum)
+    {
+        var remaining = timeout - stopwatch.Elapsed;
+        return remaining >= minimum ? remaining : minimum;
+    }
+
+    private static bool HasExited(Process process)
+    {
+        try
+        {
+            return process.HasExited;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    private static async Task AwaitShutdownTaskAsync(Task task)
+    {
+        try
+        {
+            await task.WaitAsync(DefaultProcessShutdownTimeout)
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            // Process/stream shutdown remains bounded. Pending RPC calls are
+            // completed below, and the caller can surface the transport error.
         }
     }
 }

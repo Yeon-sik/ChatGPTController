@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using YeonsikPresence.AccountFleet.Models;
+using YeonsikPresence.AccountFleet.Services;
+using YeonsikPresence.AccountFleet.Views;
 using YeonsikPresence.ControlTower.Models;
 using YeonsikPresence.ControlTower.Services;
 using YeonsikPresence.ControlTower.Views;
@@ -14,6 +17,8 @@ public partial class MainForm : Form
     private readonly DiscordPresenceService _presence;
     private readonly ControlTowerCoordinator _controlTower;
     private readonly ControlTowerView _controlTowerView;
+    private readonly MultiAccountQuotaCoordinator _accountFleet;
+    private readonly AccountFleetView _accountFleetView;
     private readonly MinimalModeForm _minimalModeForm;
     private readonly WindowsStartupService _startupService;
     private readonly bool _startInMinimalMode;
@@ -29,13 +34,27 @@ public partial class MainForm : Form
         _startupService = new WindowsStartupService();
         _controlTower = ControlTowerCoordinator.CreateDefault();
         _controlTowerView = new ControlTowerView { Dock = DockStyle.Fill };
+        _accountFleet = MultiAccountQuotaCoordinator.CreateDefault();
+        _accountFleetView = new AccountFleetView { Dock = DockStyle.Fill };
         _minimalModeForm = new MinimalModeForm();
 
         controlTowerTabPage.Controls.Add(_controlTowerView);
+        accountFleetTabPage.Controls.Add(_accountFleetView);
 
         _controlTower.SnapshotChanged += OnControlTowerSnapshotChanged;
         _controlTowerView.RefreshRequested += (_, _) => _controlTower.RequestRefresh();
         _controlTowerView.OpenLogFolderRequested += (_, _) => OpenLogFolder();
+        _accountFleet.SnapshotChanged += OnAccountFleetSnapshotChanged;
+        _accountFleetView.AddAccountRequested += (_, _) => AddAccount();
+        _accountFleetView.ImportDefaultAccountRequested += (_, _) => ImportDefaultAccount();
+        _accountFleetView.RefreshRequested += (_, _) => _accountFleet.RequestRefresh();
+        _accountFleetView.LoginRequested += (_, args) => LoginAccount(args.ProfileId);
+        _accountFleetView.RenameRequested += (_, args) =>
+            RenameAccount(args.ProfileId, args.DisplayName);
+        _accountFleetView.MoveRequested += (_, args) =>
+            MoveAccount(args.ProfileId, args.Offset);
+        _accountFleetView.RemoveRequested += async (_, args) =>
+            await RemoveAccount(args.ProfileId);
 
         _presence.StatusChanged += UpdateStatus;
         Application.ApplicationExit += (_, _) => _presence.Dispose();
@@ -57,6 +76,7 @@ public partial class MainForm : Form
     {
         _logger.Info("Application started.");
         _controlTower.Start();
+        _accountFleet.Start();
 
         if (!_settingsService.TryLoad(out _settings))
         {
@@ -228,6 +248,15 @@ public partial class MainForm : Form
         {
             _logger.Error("Control tower shutdown failed", ex);
         }
+
+        try
+        {
+            _accountFleet.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Account fleet shutdown failed", ex);
+        }
     }
 
     private void ExitMenuItem_Click(object? sender, EventArgs e) => Close();
@@ -279,6 +308,150 @@ public partial class MainForm : Form
         detailsValueLabel.Text = content.Details;
         stateValueLabel.Text = content.State;
         _presence.UpdateContent(content.Details, content.State);
+    }
+
+    private void AddAccount()
+    {
+        try
+        {
+            _accountFleet.AddAccountAndStartLogin();
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Account login launch failed", ex);
+            MessageBox.Show(
+                this,
+                "계정 전용 로그인 창을 열 수 없습니다. 앱 로그를 확인하세요.",
+                Text,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
+
+    private void ImportDefaultAccount()
+    {
+        try
+        {
+            _accountFleet.ImportDefaultAccount();
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Default Codex account import failed", ex);
+            MessageBox.Show(
+                this,
+                "기본 Codex 로그인 계정을 가져오지 못했습니다. 앱 로그를 확인하세요.",
+                Text,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
+
+    private void LoginAccount(Guid profileId)
+    {
+        try
+        {
+            _accountFleet.StartLogin(profileId);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Account re-login launch failed", ex);
+            MessageBox.Show(
+                this,
+                "로그인 창을 열 수 없습니다. 앱 로그를 확인하세요.",
+                Text,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
+
+    private void RenameAccount(Guid profileId, string displayName)
+    {
+        if (_accountFleet.RenameAccount(profileId, displayName))
+        {
+            return;
+        }
+
+        MessageBox.Show(
+            this,
+            "계정 이름을 변경하지 못했습니다.",
+            Text,
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Warning);
+    }
+
+    private void MoveAccount(Guid profileId, int offset)
+    {
+        if (!_accountFleet.MoveAccount(profileId, offset))
+        {
+            return;
+        }
+    }
+
+    private async Task RemoveAccount(Guid profileId)
+    {
+        var profile = _accountFleet.Registry.Find(profileId);
+        if (profile is null)
+        {
+            return;
+        }
+
+        var confirmation = MessageBox.Show(
+            this,
+            $"'{profile.DisplayName}' 계정을 제거할까요?\n전용 CODEX_HOME과 그 안의 Codex 인증도 함께 삭제됩니다.",
+            Text,
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning);
+        if (confirmation != DialogResult.Yes)
+        {
+            return;
+        }
+
+        try
+        {
+            var result = await _accountFleet.RemoveAccountAsync(profileId);
+            if (!result.Succeeded)
+            {
+                MessageBox.Show(
+                    this,
+                    result.Detail ??
+                    "계정 제거가 완료되지 않았습니다. 정리 보류 상태를 확인하세요.",
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Account removal failed", ex);
+            MessageBox.Show(
+                this,
+                "계정을 제거하지 못했습니다. 앱 로그를 확인하세요.",
+                Text,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
+
+    private void OnAccountFleetSnapshotChanged(
+        object? sender,
+        AccountFleetSnapshot snapshot)
+    {
+        if (IsDisposed || Disposing)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            if (IsHandleCreated)
+            {
+                BeginInvoke(() => OnAccountFleetSnapshotChanged(sender, snapshot));
+            }
+
+            return;
+        }
+
+        _accountFleetView.Render(snapshot);
     }
 
     private bool TryApplyStartupSetting(bool enabled, bool showWarning)

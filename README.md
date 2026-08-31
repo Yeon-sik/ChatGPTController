@@ -2,7 +2,8 @@
 
 Windows 10/11 x64용 개인 Codex 관제탑 겸 Discord Rich Presence 도구입니다.
 
-- **관제탑**: 설치된 Codex CLI의 공식 App Server(stdio JSON-RPC)와 지원되는 Cloud CLI 결과를 읽기 전용으로 표시합니다.
+- **작업 관제탑**: 현재 사용 중인 Codex CLI의 공식 App Server(stdio JSON-RPC)와 지원되는 Cloud CLI 결과를 읽기 전용으로 표시합니다.
+- **계정 Fleet 관제탑**: 독립 `CODEX_HOME`을 가진 N개 ChatGPT/Codex 계정을 계정·한도·초기화권 중심으로 bounded polling합니다.
 - **디스코드 송신**: 기존 Discord 데스크톱 클라이언트의 로컬 RPC로 진행 작업 수와 계정 한도를 자동 표시합니다.
 
 관제탑 연결에 실패해도 Discord 연결 자체는 유지되며, 확인할 수 없는 동적 값은 `—`로 표시해 추정값을 송신하지 않습니다.
@@ -18,12 +19,14 @@ Git의 두 Markdown 문서가 원본이며, Notion 페이지는 승인된 `main`
 
 1. Codex 관제탑을 사용하려면 Codex CLI를 설치하고 로그인합니다.
 2. Discord 송신을 사용하려면 Discord 데스크톱 앱을 실행합니다.
-3. `YeonsikPresence.exe`를 실행합니다. 첫 화면은 **관제탑**, 두 번째 탭은 **디스코드 송신**입니다.
+3. `YeonsikPresence.exe`를 실행합니다. 탭은 **작업 관제탑**, **계정 Fleet**, **디스코드 송신**으로 분리되어 있습니다.
 4. Discord를 처음 설정할 때 Application ID를 입력하고 저장합니다.
 5. 설정은 `%LocalAppData%\YeonsikPresence\settings.json`, 로그는 `%LocalAppData%\YeonsikPresence\logs\app.log`에 저장됩니다. Application ID 전체, 인증 토큰, 원문 프롬프트는 로그에 기록하지 않습니다.
 6. 필요하면 설정의 **Windows 시작 시 자동 실행**을 켭니다. 현재 실행 파일 경로가 사용자 계정의 시작 프로그램에 등록되며, Windows 로그인 후 최소 모드로 시작합니다.
 
 Discord가 꺼져 있어도 앱은 계속 실행되며 5초마다 같은 RPC 클라이언트로 재연결을 시도합니다. 메인 창을 최소화하거나 **최소 모드**를 누르면 항상 위에 표시되는 작은 창으로 전환되어 `진행 작업 수`, `CLI Codex 남은 한도 + 게이지`, `초기화까지 남은 시간`만 보여줍니다. 작은 창의 **전체 보기**와 **트레이**로 표시 방식을 바꿀 수 있습니다. 트레이 메뉴에서도 Show, 최소 모드, Apply Presence, Stop Presence, Settings, Exit를 쓸 수 있으며, 메인 창의 X와 Exit는 Presence를 지운 뒤 프로세스를 종료합니다.
+
+계정 Fleet에서 **+ 계정 추가**를 누르면 앱이 `%LocalAppData%\YeonsikPresence\codex-accounts\{profile-uuid}`를 만들고 그 경로를 `CODEX_HOME`으로 지정한 Codex 로그인 절차를 엽니다. 로그인 뒤 Fleet poll이 `account/read`와 `account/rateLimits/read`로 계정을 검증하고 자동 등록합니다. 기존 기본 `~/.codex` 로그인 계정이 첫 실행에서 발견되면 **기존 기본 계정 가져오기**로 전용 profile에 복사해 검증할 수 있습니다. 카드에서 이름 변경, 위/아래 순서 변경, 새로고침, 다시 로그인, 제거를 수행할 수 있습니다.
 
 ## 관제탑 데이터 경계
 
@@ -34,13 +37,16 @@ Discord가 꺼져 있어도 앱은 계속 실행되며 5초마다 같은 RPC 클
 - 새 App Server에서 `notLoaded`로 보이는 저장 작업은 완료나 대기로 추정하지 않고 **Persisted / 상태 불명**으로 표시합니다.
 - Cloud 작업은 현재 CLI가 `codex cloud list --json`을 지원할 때만 표시합니다.
 - 토큰, 예산, 사용량 정보가 공식 응답에 없으면 `0`으로 추정하지 않고 **정보 없음**으로 표시합니다.
-- 초기화권은 App Server 응답을 우선 사용하고, 상세 목록이 없으면 Codex `auth.json`의 현재 ChatGPT 인증으로 조회 전용 `GET /backend-api/wham/rate-limit-reset-credits`를 호출해 `available_count`, 상태, 제목, 지급 시각, 정확한 만료 시각을 보강합니다. access/refresh token, cookie, 계정·credit 고유 ID는 화면·모델·로그에 저장하지 않습니다.
+- 초기화권은 App Server의 공식 응답을 우선 사용합니다. 공식 응답에 없거나 상세 목록이 비어 있을 때만 profile별 Codex `auth.json`의 현재 ChatGPT 인증으로 조회 전용 `GET /backend-api/wham/rate-limit-reset-credits`를 best-effort 호출해 개수·상태·지급 시각·정확한 만료 시각을 보강합니다. access/refresh token과 cookie는 설정/Registry/로그에 저장하지 않으며, Registry에는 중복 검사용 비밀값이 아닌 identity fingerprint만 기록합니다.
 - 위 상세 경로는 ChatGPT 내부 backend 경로이므로 변경되거나 실패할 수 있습니다. 실패해도 작업 목록과 기존 Rate Limit은 유지하고 진단/사용량 화면에 상세 조회 상태만 표시합니다.
-- Rate Limit 화면, 최소 모드, Discord Presence의 한도는 모두 설치된 **Codex CLI에 로그인된 계정**의 기본 버킷(`codex`)으로 고정합니다. Chrome 프로필·쿠키·웹 로그인 계정은 읽지 않으며, 모델별 보조 버킷도 한도 표시에서 제외합니다. `account/usage/read`의 토큰 통계는 계정 전체 집계이므로 서브에이전트 사용분만 따로 빼서 계산하지 않습니다.
+- 작업 관제탑·최소 모드·Discord Presence의 한도는 현재 사용 중인 기본 Codex CLI 계정의 canonical bucket(`codex`)을 유지합니다. 계정 Fleet는 작업 목록/Cloud/usage를 수집하지 않고 계정별 `account/read`, `account/rateLimits/read`, reset-credit만 조회합니다. Fleet의 5시간/주간 구분은 `primary`/`secondary` 위치가 아니라 서버가 준 `windowDurationMins`(300/10080)로 분류하며, 모델별 보조 버킷은 섞지 않습니다.
+- Fleet countdown은 저장된 `resetsAt`을 기준으로 로컬 1초 timer에서 계산합니다. 서버가 값을 주지 않으면 `정보 없음`이고, 사용하지 않은 quota의 reset 시각이 조회마다 움직이면 `미개시 / 초기화 시각 미확정`으로 표시합니다.
 - 일반 ChatGPT 대화와 예약 작업은 공식 외부 조회 수단이 확인되지 않아 읽지 않습니다.
 - 설치된 CLI 버전이 `account/usage/read`를 지원하지 않으면 해당 통계만 사용 불가로 표시하며, 작업 목록과 rate limit은 계속 갱신합니다.
 
 새 로컬 채팅 탐색은 5초 주기로 수행하고, 현재 App Server 연결에서 `thread/started` 같은 이벤트를 받으면 즉시 재조회를 예약합니다. 계정·사용량·Cloud 전체 갱신은 30초 주기 및 수동 새로고침으로 수행합니다. 로컬 연결, 인증, Cloud 지원 여부, JSON-RPC 오류와 stderr 요약은 **진단** 탭에서 확인할 수 있습니다.
+
+Fleet poll은 모든 profile을 대상으로 하되 동시 계정 조회 수를 제한합니다. 계정별 App Server는 quota 조회 동안만 실행되고 종료됩니다. Registry에는 profile UUID, 표시명, 정렬 순서, 전용 `CODEX_HOME` 경로, account ID/이메일/Plan과 identity fingerprint만 저장됩니다.
 
 ## Discord Developer Portal 설정
 
@@ -63,6 +69,8 @@ Discord가 꺼져 있어도 앱은 계속 실행되며 5초마다 같은 RPC 클
 - **두 번째 실행이 종료됨**: 의도된 단일 인스턴스 동작입니다. 기존 창 또는 트레이 아이콘을 사용하세요.
 - **관제탑에 Codex CLI 없음**: `codex --version`과 PATH를 확인합니다. Windows npm 설치의 `codex.cmd`도 자동 탐지합니다.
 - **관제탑 인증 필요**: 터미널에서 Codex CLI 로그인을 완료한 뒤 **수동 새로고침**을 누릅니다.
+- **Fleet 계정 인증 필요**: 해당 카드의 **다시 로그인**을 눌러 전용 Codex 로그인 창을 완료한 뒤 카드 상태가 갱신될 때까지 기다립니다.
+- **Fleet 계정이 중복으로 보이지 않음**: 같은 서버 account identity를 가진 profile은 기존 profile에 병합되며 새 profile은 중복 등록되지 않습니다.
 - **Cloud 기능 미지원**: 현재 CLI의 `codex cloud list --help` 지원 여부를 확인합니다. 미지원이어도 로컬 관제탑과 Discord 기능은 정상 동작합니다.
 
 강제 종료나 PC 전원 차단까지 Ghost Presence 제거를 보장하지는 않습니다. 정상적인 종료 경로에서는 Presence를 명시적으로 지웁니다.
