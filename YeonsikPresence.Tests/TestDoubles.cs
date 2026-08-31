@@ -243,6 +243,86 @@ internal sealed class BlockingQuotaTransport : IJsonRpcTransport
     public void RaiseFault(Exception exception) => Faulted?.Invoke(exception);
 }
 
+internal sealed class HardStopTrackingQuotaTransport :
+    IJsonRpcTransport,
+    IHardStopJsonRpcTransport
+{
+    private readonly TaskCompletionSource<bool> _releaseRead = new(
+        TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _disposed;
+    private int _disposeCount;
+    private int _hardStopCount;
+
+    public bool IsRunning { get; private set; }
+    public int DisposeCount => Volatile.Read(ref _disposeCount);
+    public int HardStopCount => Volatile.Read(ref _hardStopCount);
+
+    public event Action<JsonRpcNotification>? NotificationReceived;
+    public event Action<string>? StderrReceived;
+    public event Action<Exception>? Faulted;
+
+    public Task StartAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        IsRunning = true;
+        return Task.CompletedTask;
+    }
+
+    public async Task<JsonElement> SendRequestAsync(
+        string method,
+        object? parameters = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.Equals(method, "initialize", StringComparison.Ordinal))
+        {
+            return JsonSerializer.SerializeToElement(new { });
+        }
+
+        // Ignore cancellation until the production hard-stop releases the
+        // transport. This verifies that process lifecycle control, rather
+        // than a cooperative reader, completes the cleanup.
+        await _releaseRead.Task.ConfigureAwait(false);
+        throw new IOException("테스트 transport가 hard-stop 되었습니다.");
+    }
+
+    public Task SendNotificationAsync(
+        string method,
+        object? parameters = null,
+        CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
+    public Task<bool> HardStopAsync(
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Interlocked.Increment(ref _hardStopCount);
+        return Task.FromResult(true);
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            Interlocked.Increment(ref _disposeCount);
+            _releaseRead.TrySetResult(true);
+            IsRunning = false;
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    public void RaiseNotification(string method, string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        NotificationReceived?.Invoke(
+            new JsonRpcNotification(method, document.RootElement.Clone()));
+    }
+
+    public void RaiseStderr(string line) => StderrReceived?.Invoke(line);
+    public void RaiseFault(Exception exception) => Faulted?.Invoke(exception);
+}
+
 internal sealed class DelegateAccountQuotaReader : IAccountQuotaReader
 {
     private readonly Func<CodexAccountProfile, CancellationToken, Task<AccountQuotaReadResult>>

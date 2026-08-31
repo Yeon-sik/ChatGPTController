@@ -8,6 +8,9 @@ public sealed class JsonRpcTransport : IJsonRpcTransport, IHardStopJsonRpcTransp
 {
     private static readonly TimeSpan DefaultProcessShutdownTimeout =
         TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan MinimumForceKillConfirmationTimeout =
+        TimeSpan.FromMilliseconds(500);
+    private const double GracefulShutdownBudgetFraction = 0.45;
     private readonly TextReader _reader;
     private readonly TextWriter _writer;
     private readonly TextReader? _stderr;
@@ -441,9 +444,10 @@ public sealed class JsonRpcTransport : IJsonRpcTransport, IHardStopJsonRpcTransp
             return true;
         }
 
+        var gracefulBudget = CalculateGracefulShutdownBudget(boundedTimeout);
         await WaitForProcessExitAsync(
                 process,
-                Remaining(boundedTimeout, stopwatch),
+                gracefulBudget,
                 cancellationToken)
             .ConfigureAwait(false);
         if (HasExited(process))
@@ -462,9 +466,17 @@ public sealed class JsonRpcTransport : IJsonRpcTransport, IHardStopJsonRpcTransp
         {
         }
 
+        // Keep a meaningful confirmation window after force-kill. For very
+        // short caller budgets this can extend the absolute wait by at most
+        // the minimum confirmation window, but it avoids treating a 1 ms
+        // observation as proof that the process tree is gone.
+        var forceKillConfirmationBudget = RemainingAtLeast(
+            boundedTimeout,
+            stopwatch,
+            MinimumForceKillConfirmationTimeout);
         await WaitForProcessExitAsync(
                 process,
-                Remaining(boundedTimeout, stopwatch),
+                forceKillConfirmationBudget,
                 cancellationToken)
             .ConfigureAwait(false);
         return HasExited(process);
@@ -499,12 +511,25 @@ public sealed class JsonRpcTransport : IJsonRpcTransport, IHardStopJsonRpcTransp
         }
     }
 
-    private static TimeSpan Remaining(TimeSpan timeout, Stopwatch stopwatch)
+    private static TimeSpan CalculateGracefulShutdownBudget(TimeSpan timeout)
+    {
+        var proportionalTicks = (long)(timeout.Ticks *
+                                        GracefulShutdownBudgetFraction);
+        var forceKillReserveTicks = Math.Max(
+            0,
+            timeout.Ticks - MinimumForceKillConfirmationTimeout.Ticks);
+        return TimeSpan.FromTicks(Math.Min(
+            proportionalTicks,
+            forceKillReserveTicks));
+    }
+
+    private static TimeSpan RemainingAtLeast(
+        TimeSpan timeout,
+        Stopwatch stopwatch,
+        TimeSpan minimum)
     {
         var remaining = timeout - stopwatch.Elapsed;
-        return remaining > TimeSpan.Zero
-            ? remaining
-            : TimeSpan.FromMilliseconds(1);
+        return remaining >= minimum ? remaining : minimum;
     }
 
     private static bool HasExited(Process process)

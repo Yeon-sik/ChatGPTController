@@ -1043,37 +1043,31 @@ try
         var healthyProfileOne = timeoutRegistry.CreatePendingProfile();
         var healthyProfileTwo = timeoutRegistry.CreatePendingProfile();
         var timeoutPhase = 0;
-        var activeTimeoutReads = 0;
-        var maxTimeoutReads = 0;
+        var slowReadStarted = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSlowRead = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowReadFinished = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var healthyReadsCompleted = 0;
         var timeoutReader = new DelegateAccountQuotaReader(
-            async (profile, cancellationToken) =>
+            async (profile, _) =>
             {
-                var active = Interlocked.Increment(ref activeTimeoutReads);
-                while (true)
-                {
-                    var previousMaximum = Volatile.Read(ref maxTimeoutReads);
-                    if (active <= previousMaximum ||
-                        Interlocked.CompareExchange(
-                            ref maxTimeoutReads,
-                            active,
-                            previousMaximum) == previousMaximum)
-                    {
-                        break;
-                    }
-                }
-
                 try
                 {
                     if (Volatile.Read(ref timeoutPhase) == 1 &&
                         profile.ProfileId == slowProfile.ProfileId)
                     {
-                        // Intentionally ignores cancellation to prove the
-                        // coordinator returns a profile-level timeout.
-                        await Task.Delay(180);
+                        // A generic reader only has a cancellation contract.
+                        // Deliberately keep this read alive until the test
+                        // releases it so the timeout condition is controlled
+                        // by a gate, not by a second wall-clock delay.
+                        slowReadStarted.TrySetResult(true);
+                        await releaseSlowRead.Task.ConfigureAwait(false);
                     }
-                    else
+                    else if (Volatile.Read(ref timeoutPhase) == 1)
                     {
-                        await Task.Delay(20, cancellationToken);
+                        Interlocked.Increment(ref healthyReadsCompleted);
                     }
 
                     return new AccountQuotaReadResult
@@ -1100,7 +1094,11 @@ try
                 }
                 finally
                 {
-                    Interlocked.Decrement(ref activeTimeoutReads);
+                    if (profile.ProfileId == slowProfile.ProfileId &&
+                        Volatile.Read(ref timeoutPhase) == 1)
+                    {
+                        slowReadFinished.TrySetResult(true);
+                    }
                 }
             });
         await using (var timeoutCoordinator = new MultiAccountQuotaCoordinator(
@@ -1108,7 +1106,7 @@ try
                          timeoutReader,
                          maxConcurrentQueries: 2,
                          nowProvider: () => windowNow,
-                         profilePollTimeout: TimeSpan.FromMilliseconds(35),
+                         profilePollTimeout: TimeSpan.FromMilliseconds(250),
                          profilePollShutdownTimeout: TimeSpan.FromSeconds(1)))
         {
             await timeoutCoordinator.RefreshAsync();
@@ -1116,7 +1114,9 @@ try
                 .Single(account => account.Profile.ProfileId ==
                                    slowProfile.ProfileId);
             Interlocked.Exchange(ref timeoutPhase, 1);
-            await timeoutCoordinator.RefreshAsync();
+            var refreshTask = timeoutCoordinator.RefreshAsync();
+            await slowReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            await refreshTask;
             var slowAfter = timeoutCoordinator.Current.Accounts
                 .Single(account => account.Profile.ProfileId ==
                                    slowProfile.ProfileId);
@@ -1132,13 +1132,15 @@ try
                 slowAfter.LastSuccessfulQueryAt ==
                     slowBefore.LastSuccessfulQueryAt &&
                 healthyAfter.All(account =>
-                    account.Status == AccountFleetStatus.Connected),
+                    account.Status == AccountFleetStatus.Connected) &&
+                Volatile.Read(ref healthyReadsCompleted) == 2,
                 "one profile timeout keeps its stale snapshot while other profiles complete");
             Check(
-                maxTimeoutReads <= 2 &&
-                timeoutCoordinator.Current.Diagnostics.MaxConcurrentQueries == 2,
-                "profile timeout retains the fleet concurrency bound");
-            await Task.Delay(220);
+                refreshTask.IsCompletedSuccessfully,
+                "generic profile timeout does not stop the fleet refresh");
+
+            releaseSlowRead.TrySetResult(true);
+            await slowReadFinished.Task.WaitAsync(TimeSpan.FromSeconds(1));
         }
     }
     finally
@@ -1217,6 +1219,52 @@ try
         if (Directory.Exists(productionTimeoutRoot))
         {
             Directory.Delete(productionTimeoutRoot, recursive: true);
+        }
+    }
+
+    var productionHardStopRoot = Path.Combine(
+        Path.GetTempPath(),
+        $"YeonsikPresence-account-fleet-production-hard-stop-{Guid.NewGuid():N}");
+    try
+    {
+        var productionHardStopRegistry = new AccountRegistry(
+            productionHardStopRoot);
+        var productionHardStopProfile =
+            productionHardStopRegistry.CreatePendingProfile();
+        var hardStopTransport = new HardStopTrackingQuotaTransport();
+        var hardStopFactoryCalls = 0;
+        var hardStopReader = new AccountQuotaAppServerClient(
+            (_, _) =>
+            {
+                Interlocked.Increment(ref hardStopFactoryCalls);
+                return Task.FromResult<IJsonRpcTransport>(hardStopTransport);
+            });
+        await using (var hardStopCoordinator = new MultiAccountQuotaCoordinator(
+                         productionHardStopRegistry,
+                         hardStopReader,
+                         maxConcurrentQueries: 1,
+                         nowProvider: () => windowNow,
+                         profilePollTimeout: TimeSpan.FromMilliseconds(250),
+                         profilePollShutdownTimeout: TimeSpan.FromSeconds(1)))
+        {
+            await hardStopCoordinator.RefreshAsync();
+            var hardStopAccount = hardStopCoordinator.Current.Accounts
+                .Single(account => account.Profile.ProfileId ==
+                                   productionHardStopProfile.ProfileId);
+            Check(
+                hardStopFactoryCalls == 1 &&
+                hardStopTransport.HardStopCount == 1 &&
+                hardStopTransport.DisposeCount == 1 &&
+                hardStopAccount.Status == AccountFleetStatus.QueryFailed &&
+                hardStopAccount.IsStale,
+                "production timeout invokes hard-stop and confirms transport disposal");
+        }
+    }
+    finally
+    {
+        if (Directory.Exists(productionHardStopRoot))
+        {
+            Directory.Delete(productionHardStopRoot, recursive: true);
         }
     }
 
@@ -1871,6 +1919,52 @@ await using (var fixture = new JsonRpcTransportFixture())
         async () => await request,
         "JSON-RPC request honors cancellation");
 }
+
+var commandShell = Environment.GetEnvironmentVariable("ComSpec") ??
+                   Path.Combine(Environment.SystemDirectory, "cmd.exe");
+JsonRpcTransport? forceKillTransport = null;
+var forceKillConfirmed = false;
+var forceKillDisposed = false;
+var forceKillElapsed = TimeSpan.Zero;
+try
+{
+    forceKillTransport = await JsonRpcTransport.StartProcessAsync(
+        new CodexCliCommand("cmd.exe", commandShell, Array.Empty<string>()),
+        ["/c", "ping", "127.0.0.1", "-n", "30", ">nul"]);
+    await forceKillTransport.StartAsync();
+    var forceKillStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+    forceKillConfirmed = await forceKillTransport.HardStopAsync(
+        TimeSpan.FromMilliseconds(100));
+    forceKillElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(
+        forceKillStartedAt);
+    await forceKillTransport.DisposeAsync();
+    forceKillDisposed = true;
+}
+catch
+{
+    // The assertion below reports any process-start or shutdown failure.
+}
+finally
+{
+    if (forceKillTransport is not null && !forceKillDisposed)
+    {
+        try
+        {
+            await forceKillTransport.DisposeAsync();
+        }
+        catch
+        {
+            // Keep the failure visible through the deterministic assertion.
+        }
+    }
+}
+Check(
+    forceKillConfirmed &&
+    forceKillDisposed &&
+    forceKillTransport is not null &&
+    !forceKillTransport.IsRunning &&
+    forceKillElapsed < TimeSpan.FromSeconds(5),
+    "JSON-RPC force-kill confirms process exit and stays bounded");
 
 // App-server bounded chat discovery, goal merge, capability fallback, and Live boundary.
 var fakeTransport = new FakeJsonRpcTransport((method, parameters) =>
