@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text.Json;
 using YeonsikPresence.AccountFleet.Models;
 using YeonsikPresence.ControlTower.Models;
@@ -10,10 +12,13 @@ namespace YeonsikPresence.AccountFleet.Services;
 /// profile, only account/quota methods are called, and the process is closed
 /// before the read completes.
 /// </summary>
-public sealed class AccountQuotaAppServerClient : IAccountQuotaReader
+public sealed class AccountQuotaAppServerClient :
+    IAccountQuotaReader,
+    IAccountQuotaReaderHardStop
 {
     private readonly Func<CodexAccountProfile, CancellationToken, Task<IJsonRpcTransport>>
         _transportFactory;
+    private readonly ConcurrentDictionary<Guid, ActiveRead> _activeReads = new();
 
     public AccountQuotaAppServerClient(
         Func<CodexAccountProfile, CancellationToken, Task<IJsonRpcTransport>>
@@ -43,11 +48,19 @@ public sealed class AccountQuotaAppServerClient : IAccountQuotaReader
         ArgumentNullException.ThrowIfNull(profile);
 
         IJsonRpcTransport? transport = null;
+        ActiveRead? activeRead = null;
         try
         {
             Directory.CreateDirectory(profile.CodexHomePath);
             transport = await _transportFactory(profile, cancellationToken)
                 .ConfigureAwait(false);
+            activeRead = new ActiveRead(transport);
+            if (!_activeReads.TryAdd(profile.ProfileId, activeRead))
+            {
+                throw new InvalidOperationException(
+                    "동일한 계정의 Codex App Server poll이 이미 실행 중입니다.");
+            }
+
             await transport.StartAsync(cancellationToken).ConfigureAwait(false);
             await transport.SendRequestAsync(
                     "initialize",
@@ -154,9 +167,156 @@ public sealed class AccountQuotaAppServerClient : IAccountQuotaReader
         }
         finally
         {
-            if (transport is not null)
+            if (activeRead is not null)
+            {
+                var disposeSucceeded = false;
+                try
+                {
+                    await activeRead.BeginDisposeAsync().ConfigureAwait(false);
+                    disposeSucceeded = true;
+                }
+                finally
+                {
+                    activeRead.MarkReadCompleted(disposeSucceeded);
+                    if (disposeSucceeded)
+                    {
+                        _activeReads.TryRemove(
+                            new KeyValuePair<Guid, ActiveRead>(
+                                profile.ProfileId,
+                                activeRead));
+                    }
+                }
+            }
+            else if (transport is not null)
             {
                 await transport.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    public async Task<bool> StopAsync(
+        Guid profileId,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        if (timeout <= TimeSpan.Zero || timeout == Timeout.InfiniteTimeSpan)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeout));
+        }
+
+        if (!_activeReads.TryGetValue(profileId, out var activeRead))
+        {
+            return true;
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        try
+        {
+            if (activeRead.Transport is IHardStopJsonRpcTransport hardStop)
+            {
+                if (!await hardStop.HardStopAsync(
+                            Remaining(timeout, stopwatch),
+                            cancellationToken)
+                        .ConfigureAwait(false))
+                {
+                    return false;
+                }
+            }
+
+            await activeRead.BeginDisposeAsync()
+                .WaitAsync(Remaining(timeout, stopwatch), cancellationToken)
+                .ConfigureAwait(false);
+            await activeRead.Completion.Task
+                .WaitAsync(Remaining(timeout, stopwatch), cancellationToken)
+                .ConfigureAwait(false);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static TimeSpan Remaining(TimeSpan timeout, Stopwatch stopwatch)
+    {
+        var remaining = timeout - stopwatch.Elapsed;
+        return remaining > TimeSpan.Zero
+            ? remaining
+            : TimeSpan.FromMilliseconds(1);
+    }
+
+    private sealed class ActiveRead
+    {
+        private readonly object _gate = new();
+        private Task? _disposeTask;
+        private bool _readCompleted;
+
+        public ActiveRead(IJsonRpcTransport transport)
+        {
+            Transport = transport;
+        }
+
+        public IJsonRpcTransport Transport { get; }
+
+        public TaskCompletionSource<bool> Completion { get; } = new(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task BeginDisposeAsync()
+        {
+            lock (_gate)
+            {
+                if (_disposeTask is null)
+                {
+                    try
+                    {
+                        _disposeTask = Transport.DisposeAsync().AsTask();
+                    }
+                    catch (Exception exception)
+                    {
+                        _disposeTask = Task.FromException(exception);
+                    }
+
+                    _ = _disposeTask.ContinueWith(
+                        _ => TryComplete(),
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
+
+                return _disposeTask;
+            }
+        }
+
+        public void MarkReadCompleted(bool disposeSucceeded)
+        {
+            lock (_gate)
+            {
+                _readCompleted = true;
+                if (disposeSucceeded)
+                {
+                    TryComplete();
+                }
+            }
+        }
+
+        private void TryComplete()
+        {
+            lock (_gate)
+            {
+                if (_readCompleted &&
+                    _disposeTask?.IsCompletedSuccessfully == true)
+                {
+                    Completion.TrySetResult(true);
+                }
             }
         }
     }

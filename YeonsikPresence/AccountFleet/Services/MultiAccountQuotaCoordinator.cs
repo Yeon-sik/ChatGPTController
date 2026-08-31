@@ -25,6 +25,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
     private readonly TimeSpan _profilePollShutdownTimeout;
     private readonly TimeSpan _resetCreditFallbackCacheTtl;
     private readonly Func<DateTimeOffset> _nowProvider;
+    private readonly SemaphoreSlim _queryConcurrency;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly ConcurrentDictionary<Guid, QuotaAccountSnapshot> _lastSnapshots = new();
     private readonly ConcurrentDictionary<Guid, string> _cleanupPendingDetails = new();
@@ -76,6 +77,9 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             AccountFleetSettings.DefaultResetCreditFallbackCacheTtl,
             nameof(resetCreditFallbackCacheTtl));
         _nowProvider = nowProvider ?? (() => DateTimeOffset.Now);
+        _queryConcurrency = new SemaphoreSlim(
+            _maxConcurrentQueries,
+            _maxConcurrentQueries);
         _scheduler = new QuotaPollScheduler(
             RefreshAsync,
             pollInterval ?? TimeSpan.FromSeconds(30));
@@ -117,6 +121,9 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
 
     public TimeSpan ResetCreditFallbackCacheTtl =>
         _resetCreditFallbackCacheTtl;
+
+    public int ResetCreditFallbackCacheEntryCount =>
+        _resetCreditFallbackCache.Count;
 
     public void Start()
     {
@@ -176,12 +183,9 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
                 return;
             }
 
-            using var concurrency = new SemaphoreSlim(
-                _maxConcurrentQueries,
-                _maxConcurrentQueries);
             var outcomes = await Task.WhenAll(
                     pollProfiles.Select(profile =>
-                        PollProfileAsync(profile, concurrency, cancellationToken)))
+                        PollProfileAsync(profile, cancellationToken)))
                 .ConfigureAwait(false);
 
             foreach (var outcome in outcomes)
@@ -251,6 +255,8 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             throw new InvalidOperationException(
                 "Codex CLI가 없어 로그인 절차를 열 수 없습니다.");
         }
+
+        ClearFallbackCache(profileId);
 
         lock (_loginGate)
         {
@@ -325,6 +331,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             };
         }
 
+        ClearFallbackCache(profileId);
         StopLoginProcess(profileId);
         if (!await StopInFlightPollAsync(profileId, cancellationToken)
                 .ConfigureAwait(false))
@@ -364,7 +371,6 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
 
     private async Task<PollOutcome> PollProfileAsync(
         CodexAccountProfile profile,
-        SemaphoreSlim concurrency,
         CancellationToken cancellationToken)
     {
         var control = new ProfilePollControl(cancellationToken);
@@ -387,9 +393,11 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
         var acquired = false;
         Task<PollOutcome>? pollTask = null;
         var detached = false;
+        var holdPermitUntilCleanup = false;
         try
         {
-            await concurrency.WaitAsync(control.Token).ConfigureAwait(false);
+            await _queryConcurrency.WaitAsync(control.Token)
+                .ConfigureAwait(false);
             acquired = true;
             Interlocked.Increment(ref _activeQueries);
             pollTask = PollProfileCoreAsync(profile, control.Token);
@@ -402,7 +410,20 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             catch (TimeoutException)
             {
                 control.CancelForTimeout();
-                detached = pollTask is not null && !pollTask.IsCompleted;
+                if (_quotaReader is IAccountQuotaReaderHardStop)
+                {
+                    var cleanupCompleted =
+                        await StopProductionPollAsync(profile.ProfileId)
+                            .ConfigureAwait(false);
+                    detached = pollTask is not null &&
+                               (!pollTask.IsCompleted || !cleanupCompleted);
+                    holdPermitUntilCleanup = !cleanupCompleted || detached;
+                }
+                else
+                {
+                    detached = pollTask is not null && !pollTask.IsCompleted;
+                }
+
                 return new PollOutcome(
                     profile,
                     new AccountQuotaReadResult
@@ -418,7 +439,20 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             catch (OperationCanceledException)
                 when (control.RemovalRequested)
             {
-                detached = pollTask is not null && !pollTask.IsCompleted;
+                if (_quotaReader is IAccountQuotaReaderHardStop)
+                {
+                    var cleanupCompleted =
+                        await StopProductionPollAsync(profile.ProfileId)
+                            .ConfigureAwait(false);
+                    detached = pollTask is not null &&
+                               (!pollTask.IsCompleted || !cleanupCompleted);
+                    holdPermitUntilCleanup = !cleanupCompleted || detached;
+                }
+                else
+                {
+                    detached = pollTask is not null && !pollTask.IsCompleted;
+                }
+
                 return new PollOutcome(
                     profile,
                     new AccountQuotaReadResult(),
@@ -431,7 +465,20 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
         catch (OperationCanceledException)
             when (control.RemovalRequested)
         {
-            detached = pollTask is not null && !pollTask.IsCompleted;
+            if (_quotaReader is IAccountQuotaReaderHardStop)
+            {
+                var cleanupCompleted =
+                    await StopProductionPollAsync(profile.ProfileId)
+                        .ConfigureAwait(false);
+                detached = pollTask is not null &&
+                           (!pollTask.IsCompleted || !cleanupCompleted);
+                holdPermitUntilCleanup = !cleanupCompleted || detached;
+            }
+            else
+            {
+                detached = pollTask is not null && !pollTask.IsCompleted;
+            }
+
             return new PollOutcome(
                 profile,
                 new AccountQuotaReadResult(),
@@ -443,14 +490,15 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
         catch
         {
             detached = pollTask is not null && !pollTask.IsCompleted;
+            holdPermitUntilCleanup =
+                _quotaReader is IAccountQuotaReaderHardStop && detached;
             throw;
         }
         finally
         {
-            if (acquired)
+            if (acquired && !holdPermitUntilCleanup)
             {
-                Interlocked.Decrement(ref _activeQueries);
-                concurrency.Release();
+                ReleaseQueryPermit();
             }
 
             if (detached && pollTask is not null)
@@ -458,7 +506,8 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
                 _ = FinalizeDetachedPollAsync(
                     profile.ProfileId,
                     control,
-                    pollTask);
+                    pollTask,
+                    holdPermitUntilCleanup);
             }
             else
             {
@@ -477,6 +526,9 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
                 .ConfigureAwait(false);
             var rateLimits = read.RateLimits;
             var officialCredits = rateLimits?.ResetCredits;
+            InvalidateFallbackCacheForOfficialCount(
+                profile.ProfileId,
+                officialCredits?.AvailableCount);
             var mergedCredits = officialCredits;
             var creditSource = officialCredits is null
                 ? ResetCreditDataSource.Unavailable
@@ -491,6 +543,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
                 var fallback = await GetFallbackCreditsAsync(
                         profile,
                         read.Account,
+                        officialCredits?.AvailableCount,
                         cancellationToken)
                     .ConfigureAwait(false);
                 mergedCredits = MergeResetCredits(
@@ -592,13 +645,32 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
 
         if (account?.Authenticated == true)
         {
+            var previousAccountId = profile.AccountId;
+            var previousIdentityFingerprint = profile.IdentityFingerprint;
             var binding = _registry.BindAuthenticatedAccount(
                 profile.ProfileId,
                 account,
                 now);
+            if (binding.Status == AccountBindingStatus.Bound &&
+                binding.Profile is not null &&
+                (previousAccountId is not null &&
+                     !string.Equals(
+                         previousAccountId,
+                         binding.Profile.AccountId,
+                         StringComparison.Ordinal) ||
+                 previousIdentityFingerprint is not null &&
+                     !string.Equals(
+                         previousIdentityFingerprint,
+                         binding.Profile.IdentityFingerprint,
+                         StringComparison.Ordinal)))
+            {
+                ClearFallbackCache(profile.ProfileId);
+            }
+
             switch (binding.Status)
             {
                 case AccountBindingStatus.Duplicate:
+                    ClearFallbackCache(profile.ProfileId);
                     if (profile.IsPending && binding.ExistingProfile is not null)
                     {
                         var removal = _registry.RemoveProfileWithCleanup(
@@ -640,6 +712,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
                     return;
 
                 case AccountBindingStatus.IdentityChanged:
+                    ClearFallbackCache(profile.ProfileId);
                     _lastSnapshots[profile.ProfileId] = BuildFailureSnapshot(
                         profile,
                         previous,
@@ -894,19 +967,33 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
     private async Task<ResetCreditFallbackResult> GetFallbackCreditsAsync(
         CodexAccountProfile profile,
         AccountSnapshot? account,
+        long? officialAvailableCount,
         CancellationToken cancellationToken)
     {
         var cacheKey = CreateFallbackCacheKey(profile, account);
         var now = _nowProvider();
-        if (_resetCreditFallbackCache.TryGetValue(cacheKey, out var cached) &&
-            now - cached.CapturedAt <= _resetCreditFallbackCacheTtl)
+        if (_resetCreditFallbackCache.TryGetValue(cacheKey, out var cached))
         {
-            return cached.Result with
+            if (!IsFallbackCountCompatible(
+                    cached.OfficialAvailableCount,
+                    officialAvailableCount))
             {
-                Status = string.IsNullOrWhiteSpace(cached.Result.Status)
-                    ? "fallback 캐시 사용"
-                    : $"{cached.Result.Status} · 캐시 사용"
-            };
+                _resetCreditFallbackCache.TryRemove(cacheKey, out _);
+            }
+            else if (now >= cached.CapturedAt &&
+                     now - cached.CapturedAt <= _resetCreditFallbackCacheTtl)
+            {
+                return cached.Result with
+                {
+                    Status = string.IsNullOrWhiteSpace(cached.Result.Status)
+                        ? "fallback 캐시 사용"
+                        : $"{cached.Result.Status} · 캐시 사용"
+                };
+            }
+            else
+            {
+                _resetCreditFallbackCache.TryRemove(cacheKey, out _);
+            }
         }
 
         IResetCreditSource? fallback = null;
@@ -924,6 +1011,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             {
                 _resetCreditFallbackCache[cacheKey] = new FallbackCacheEntry(
                     now,
+                    officialAvailableCount,
                     result);
             }
 
@@ -974,6 +1062,33 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             }
         }
     }
+
+    private void InvalidateFallbackCacheForOfficialCount(
+        Guid profileId,
+        long? officialAvailableCount)
+    {
+        if (officialAvailableCount is not long currentCount)
+        {
+            return;
+        }
+
+        foreach (var pair in _resetCreditFallbackCache)
+        {
+            if (pair.Key.ProfileId == profileId &&
+                (pair.Value.OfficialAvailableCount is not long cachedCount ||
+                 cachedCount != currentCount))
+            {
+                _resetCreditFallbackCache.TryRemove(pair.Key, out _);
+            }
+        }
+    }
+
+    private static bool IsFallbackCountCompatible(
+        long? cachedAvailableCount,
+        long? officialAvailableCount) =>
+        officialAvailableCount is not long currentCount ||
+        cachedAvailableCount is long cachedCount &&
+        cachedCount == currentCount;
 
     private static bool NeedsResetCreditFallback(ResetCreditCollection? official) =>
         official is null ||
@@ -1030,6 +1145,11 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
         }
 
         control.RequestRemoval();
+        if (!await StopProductionPollAsync(profileId).ConfigureAwait(false))
+        {
+            return false;
+        }
+
         try
         {
             await control.Completion.Task
@@ -1040,6 +1160,42 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
         catch (TimeoutException)
         {
             return false;
+        }
+    }
+
+    private async Task<bool> StopProductionPollAsync(Guid profileId)
+    {
+        if (_quotaReader is not IAccountQuotaReaderHardStop hardStop)
+        {
+            return true;
+        }
+
+        try
+        {
+            return await hardStop.StopAsync(
+                    profileId,
+                    _profilePollShutdownTimeout,
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            _lastError = DiagnosticSanitizer.Summarize(exception.Message);
+            return false;
+        }
+    }
+
+    private void ReleaseQueryPermit()
+    {
+        Interlocked.Decrement(ref _activeQueries);
+        try
+        {
+            _queryConcurrency.Release();
+        }
+        catch (ObjectDisposedException)
+        {
+            // A production resource that did not finish cleanup keeps the
+            // coordinator gate alive; this is only defensive for shutdown.
         }
     }
 
@@ -1087,7 +1243,8 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
     private async Task FinalizeDetachedPollAsync(
         Guid profileId,
         ProfilePollControl control,
-        Task<PollOutcome> pollTask)
+        Task<PollOutcome> pollTask,
+        bool holdPermitUntilCleanup)
     {
         try
         {
@@ -1099,10 +1256,20 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             // This await only observes late transport cleanup and prevents an
             // unobserved exception from escaping the bounded poll.
         }
-        finally
+        if (holdPermitUntilCleanup &&
+            !await StopProductionPollAsync(profileId).ConfigureAwait(false))
         {
-            CompletePollControl(profileId, control);
+            _lastError =
+                "Codex App Server 정리가 완료되지 않아 동시성 슬롯을 유지합니다.";
+            return;
         }
+
+        if (holdPermitUntilCleanup)
+        {
+            ReleaseQueryPermit();
+        }
+
+        CompletePollControl(profileId, control);
     }
 
     private void CompletePollControl(
@@ -1173,16 +1340,24 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
 
         _scheduler.PollFaulted -= OnSchedulerFaulted;
         await _scheduler.DisposeAsync().ConfigureAwait(false);
-        var inFlightPolls = _inFlightPolls.Values.ToArray();
-        foreach (var control in inFlightPolls)
+        var inFlightPolls = _inFlightPolls.ToArray();
+        foreach (var pair in inFlightPolls)
         {
-            control.RequestRemoval();
+            pair.Value.RequestRemoval();
+        }
+
+        if (_quotaReader is IAccountQuotaReaderHardStop)
+        {
+            await Task.WhenAll(
+                    inFlightPolls.Select(pair =>
+                        StopProductionPollAsync(pair.Key)))
+                .ConfigureAwait(false);
         }
 
         try
         {
             await Task.WhenAll(
-                    inFlightPolls.Select(control => control.Completion.Task))
+                    inFlightPolls.Select(pair => pair.Value.Completion.Task))
                 .WaitAsync(_profilePollShutdownTimeout)
                 .ConfigureAwait(false);
         }
@@ -1203,6 +1378,11 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             }
 
             _loginProcesses.Clear();
+        }
+
+        if (_inFlightPolls.IsEmpty)
+        {
+            _queryConcurrency.Dispose();
         }
 
         _refreshGate.Dispose();
@@ -1246,6 +1426,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
 
     private sealed record FallbackCacheEntry(
         DateTimeOffset CapturedAt,
+        long? OfficialAvailableCount,
         ResetCreditFallbackResult Result);
 
     private sealed class ProfilePollControl : IDisposable

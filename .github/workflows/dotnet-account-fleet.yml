@@ -1,0 +1,39 @@
+name: Validate .NET Account Fleet
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dotnet-account-fleet-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.x
+
+      - name: Restore
+        run: dotnet restore YeonsikPresence.Tests/YeonsikPresence.Tests.csproj
+
+      - name: Release build
+        run: |
+          dotnet build YeonsikPresence/YeonsikPresence.csproj --configuration Release --no-restore
+          dotnet build YeonsikPresence.Tests/YeonsikPresence.Tests.csproj --configuration Release --no-restore
+
+      - name: Run regression test project
+        run: dotnet run --project YeonsikPresence.Tests/YeonsikPresence.Tests.csproj --configuration Release --no-build

@@ -9,7 +9,7 @@ public static class AccountFleetSettings
 {
     public const int DefaultProfilePollTimeoutSeconds = 20;
     public const int DefaultProfilePollShutdownTimeoutSeconds = 5;
-    public const int DefaultResetCreditFallbackCacheSeconds = 30;
+    public const int DefaultResetCreditFallbackCacheSeconds = 5 * 60;
 
     public static TimeSpan DefaultProfilePollTimeout =>
         TimeSpan.FromSeconds(DefaultProfilePollTimeoutSeconds);

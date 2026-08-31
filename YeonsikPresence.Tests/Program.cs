@@ -870,6 +870,169 @@ try
         }
     }
 
+    var fallbackCacheRoot = Path.Combine(
+        Path.GetTempPath(),
+        $"YeonsikPresence-account-fleet-fallback-cache-{Guid.NewGuid():N}");
+    try
+    {
+        var fallbackCacheRegistry = new AccountRegistry(fallbackCacheRoot);
+        var fallbackCacheProfile = fallbackCacheRegistry.CreatePendingProfile();
+        var fallbackCacheNow = windowNow;
+        long fallbackCacheOfficialCount = 2;
+        var fallbackCacheCalls = 0;
+        var fallbackCacheReader = new DelegateAccountQuotaReader(
+            (profile, cancellationToken) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return Task.FromResult(new AccountQuotaReadResult
+                {
+                    Account = new AccountSnapshot
+                    {
+                        Authenticated = true,
+                        AccountId = "fallback-cache-account",
+                        Email = "fallback-cache@example.com"
+                    },
+                    RateLimits = new RateLimitCollection
+                    {
+                        Fallback = new RateLimitSnapshot
+                        {
+                            LimitId = "codex",
+                            Primary = new RateLimitWindow
+                            {
+                                UsedPercent = 25,
+                                WindowDurationMins = 300
+                            }
+                        },
+                        ResetCredits = new ResetCreditCollection
+                        {
+                            AvailableCount = fallbackCacheOfficialCount,
+                            Credits = null
+                        }
+                    }
+                });
+            });
+        var fallbackCacheCredits = new ResetCreditCollection
+        {
+            AvailableCount = 9,
+            Credits =
+            [
+                new ResetCreditSnapshot
+                {
+                    Status = "available",
+                    ExpiresAtUnixSeconds = windowNow.AddDays(1).ToUnixTimeSeconds()
+                },
+                new ResetCreditSnapshot
+                {
+                    Status = "available",
+                    ExpiresAtUnixSeconds = windowNow.AddDays(2).ToUnixTimeSeconds()
+                },
+                new ResetCreditSnapshot
+                {
+                    Status = "available",
+                    ExpiresAtUnixSeconds = windowNow.AddDays(3).ToUnixTimeSeconds()
+                }
+            ]
+        };
+        await using (var fallbackCacheCoordinator = new MultiAccountQuotaCoordinator(
+                         fallbackCacheRegistry,
+                         fallbackCacheReader,
+                         _ =>
+                         {
+                             Interlocked.Increment(ref fallbackCacheCalls);
+                             return new StaticFleetResetCreditSource(
+                                 fallbackCacheCredits);
+                         },
+                         loginLauncher: new CodexLoginLauncher(
+                             new CodexCliCommand(
+                                 "test Codex",
+                                 "definitely-missing-codex-executable",
+                                 Array.Empty<string>())),
+                         nowProvider: () => fallbackCacheNow))
+        {
+            Check(
+                fallbackCacheCoordinator.ResetCreditFallbackCacheTtl ==
+                    TimeSpan.FromMinutes(5),
+                "reset-credit fallback cache defaults to five minutes");
+
+            await fallbackCacheCoordinator.RefreshAsync();
+            await fallbackCacheCoordinator.RefreshAsync();
+            Check(
+                fallbackCacheCalls == 1 &&
+                fallbackCacheCoordinator.ResetCreditFallbackCacheEntryCount == 1,
+                "repeated thirty-second polls reuse fallback cache within TTL");
+
+            fallbackCacheNow = windowNow.AddMinutes(4).AddSeconds(59);
+            await fallbackCacheCoordinator.RefreshAsync();
+            Check(
+                fallbackCacheCalls == 1,
+                "fallback cache remains valid before the five-minute TTL");
+
+            fallbackCacheOfficialCount = 3;
+            await fallbackCacheCoordinator.RefreshAsync();
+            var changedCountAccount = fallbackCacheCoordinator.Current.Accounts
+                .Single(account => account.Profile.ProfileId ==
+                                   fallbackCacheProfile.ProfileId);
+            Check(
+                fallbackCacheCalls == 2 &&
+                changedCountAccount.ResetCredits?.AvailableCount == 3,
+                "official available-count changes invalidate fallback cache before TTL expiry");
+
+            fallbackCacheNow = windowNow.AddMinutes(10).AddSeconds(1);
+            await fallbackCacheCoordinator.RefreshAsync();
+            Check(
+                fallbackCacheCalls == 3 &&
+                fallbackCacheCoordinator.ResetCreditFallbackCacheEntryCount == 1,
+                "expired fallback cache is refreshed after five minutes");
+
+            fallbackCacheOfficialCount = 0;
+            await fallbackCacheCoordinator.RefreshAsync();
+            Check(
+                fallbackCacheCalls == 3 &&
+                fallbackCacheCoordinator.ResetCreditFallbackCacheEntryCount == 0,
+                "official zero reset-credit response clears fallback cache without calling it");
+
+            fallbackCacheOfficialCount = 2;
+            await fallbackCacheCoordinator.RefreshAsync();
+            Check(
+                fallbackCacheCalls == 4 &&
+                fallbackCacheCoordinator.ResetCreditFallbackCacheEntryCount == 1,
+                "fallback cache is repopulated only when official details are missing");
+
+            try
+            {
+                fallbackCacheCoordinator.StartLogin(fallbackCacheProfile.ProfileId);
+            }
+            catch (Exception)
+            {
+                // The intentionally missing executable is enough to exercise
+                // the relogin cache invalidation before launch.
+            }
+            Check(
+                fallbackCacheCoordinator.ResetCreditFallbackCacheEntryCount == 0,
+                "relogin attempt invalidates the profile fallback cache");
+
+            await fallbackCacheCoordinator.RefreshAsync();
+            Check(
+                fallbackCacheCalls == 5 &&
+                fallbackCacheCoordinator.ResetCreditFallbackCacheEntryCount == 1,
+                "manual refresh repopulates cache after relogin invalidation");
+
+            var removal = await fallbackCacheCoordinator.RemoveAccountAsync(
+                fallbackCacheProfile.ProfileId);
+            Check(
+                removal.Succeeded &&
+                fallbackCacheCoordinator.ResetCreditFallbackCacheEntryCount == 0,
+                "account removal deletes the profile fallback cache");
+        }
+    }
+    finally
+    {
+        if (Directory.Exists(fallbackCacheRoot))
+        {
+            Directory.Delete(fallbackCacheRoot, recursive: true);
+        }
+    }
+
     var timeoutRegistryRoot = Path.Combine(
         Path.GetTempPath(),
         $"YeonsikPresence-account-fleet-timeout-{Guid.NewGuid():N}");
@@ -983,6 +1146,143 @@ try
         if (Directory.Exists(timeoutRegistryRoot))
         {
             Directory.Delete(timeoutRegistryRoot, recursive: true);
+        }
+    }
+
+    var productionTimeoutRoot = Path.Combine(
+        Path.GetTempPath(),
+        $"YeonsikPresence-account-fleet-production-timeout-{Guid.NewGuid():N}");
+    try
+    {
+        var productionTimeoutRegistry = new AccountRegistry(
+            productionTimeoutRoot);
+        var productionTimeoutProfile =
+            productionTimeoutRegistry.CreatePendingProfile();
+        var firstProductionTransport = new BlockingQuotaTransport(
+            blockDispose: true);
+        var productionFactoryCalls = 0;
+        var productionReader = new AccountQuotaAppServerClient(
+            (_, _) =>
+            {
+                var call = Interlocked.Increment(ref productionFactoryCalls);
+                IJsonRpcTransport transport = call == 1
+                    ? firstProductionTransport
+                    : new BlockingQuotaTransport();
+                return Task.FromResult(transport);
+            });
+        await using (var productionCoordinator = new MultiAccountQuotaCoordinator(
+                         productionTimeoutRegistry,
+                         productionReader,
+                         maxConcurrentQueries: 1,
+                         nowProvider: () => windowNow,
+                         profilePollTimeout: TimeSpan.FromMilliseconds(35),
+                         profilePollShutdownTimeout: TimeSpan.FromMilliseconds(45)))
+        {
+            await productionCoordinator.RefreshAsync();
+            await firstProductionTransport.DisposeStarted
+                .WaitAsync(TimeSpan.FromSeconds(1));
+            var timedOutAccount = productionCoordinator.Current.Accounts
+                .Single(account => account.Profile.ProfileId ==
+                                   productionTimeoutProfile.ProfileId);
+            Check(
+                firstProductionTransport.DisposeCount > 0 &&
+                timedOutAccount.Status == AccountFleetStatus.QueryFailed &&
+                timedOutAccount.IsStale,
+                "production profile timeout requests transport disposal and keeps a stale result");
+
+            await productionCoordinator.RefreshAsync();
+            Check(
+                productionFactoryCalls == 1,
+                "same profile cannot start a new production poll before cleanup completes");
+
+            firstProductionTransport.ReleaseDispose();
+            await firstProductionTransport.DisposeFinished
+                .WaitAsync(TimeSpan.FromSeconds(1));
+
+            for (var attempt = 0;
+                 attempt < 20 && productionFactoryCalls < 2;
+                 attempt++)
+            {
+                await Task.Delay(10);
+                await productionCoordinator.RefreshAsync();
+            }
+
+            Check(
+                productionFactoryCalls == 2,
+                "same profile can be polled again only after transport cleanup completes");
+        }
+    }
+    finally
+    {
+        if (Directory.Exists(productionTimeoutRoot))
+        {
+            Directory.Delete(productionTimeoutRoot, recursive: true);
+        }
+    }
+
+    var productionBoundedRoot = Path.Combine(
+        Path.GetTempPath(),
+        $"YeonsikPresence-account-fleet-production-bounded-{Guid.NewGuid():N}");
+    try
+    {
+        var productionBoundedRegistry = new AccountRegistry(productionBoundedRoot);
+        for (var index = 0; index < 6; index++)
+        {
+            productionBoundedRegistry.CreatePendingProfile();
+        }
+
+        var liveProductionTransports = 0;
+        var maxLiveProductionTransports = 0;
+        var productionBoundedFactoryCalls = 0;
+        var productionBoundedReader = new AccountQuotaAppServerClient(
+            (_, _) =>
+            {
+                Interlocked.Increment(ref productionBoundedFactoryCalls);
+                var transport = new BlockingQuotaTransport(
+                    onStarted: () =>
+                    {
+                        var live = Interlocked.Increment(
+                            ref liveProductionTransports);
+                        while (true)
+                        {
+                            var previous = Volatile.Read(
+                                ref maxLiveProductionTransports);
+                            if (live <= previous ||
+                                Interlocked.CompareExchange(
+                                    ref maxLiveProductionTransports,
+                                    live,
+                                    previous) == previous)
+                            {
+                                break;
+                            }
+                        }
+                    },
+                    onDisposed: () =>
+                        Interlocked.Decrement(ref liveProductionTransports));
+                return Task.FromResult<IJsonRpcTransport>(transport);
+            });
+        await using (var productionBoundedCoordinator =
+                     new MultiAccountQuotaCoordinator(
+                         productionBoundedRegistry,
+                         productionBoundedReader,
+                         maxConcurrentQueries: 2,
+                         nowProvider: () => windowNow,
+                         profilePollTimeout: TimeSpan.FromMilliseconds(35),
+                         profilePollShutdownTimeout: TimeSpan.FromSeconds(1)))
+        {
+            await productionBoundedCoordinator.RefreshAsync();
+            Check(
+                productionBoundedFactoryCalls == 6 &&
+                maxLiveProductionTransports <= 2 &&
+                liveProductionTransports == 0,
+                "production App Server transports stay within maxConcurrentQueries");
+        }
+    }
+    finally
+    {
+        if (Directory.Exists(productionBoundedRoot))
+        {
+            Directory.Delete(productionBoundedRoot, recursive: true);
         }
     }
 

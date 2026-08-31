@@ -146,6 +146,103 @@ internal sealed class FakeJsonRpcTransport : IJsonRpcTransport
     public void RaiseFault(Exception exception) => Faulted?.Invoke(exception);
 }
 
+internal sealed class BlockingQuotaTransport : IJsonRpcTransport
+{
+    private readonly TaskCompletionSource<bool> _disposedSignal = new(
+        TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> _disposeStarted = new(
+        TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> _disposeFinished = new(
+        TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> _releaseDispose = new(
+        TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly bool _blockDispose;
+    private readonly Action? _onStarted;
+    private readonly Action? _onDisposed;
+    private int _disposeCount;
+    private int _disposed;
+
+    public BlockingQuotaTransport(
+        bool blockDispose = false,
+        Action? onStarted = null,
+        Action? onDisposed = null)
+    {
+        _blockDispose = blockDispose;
+        _onStarted = onStarted;
+        _onDisposed = onDisposed;
+    }
+
+    public bool IsRunning { get; private set; }
+    public int DisposeCount => Volatile.Read(ref _disposeCount);
+    public Task DisposeStarted => _disposeStarted.Task;
+    public Task DisposeFinished => _disposeFinished.Task;
+
+    public event Action<JsonRpcNotification>? NotificationReceived;
+    public event Action<string>? StderrReceived;
+    public event Action<Exception>? Faulted;
+
+    public Task StartAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        IsRunning = true;
+        _onStarted?.Invoke();
+        return Task.CompletedTask;
+    }
+
+    public async Task<JsonElement> SendRequestAsync(
+        string method,
+        object? parameters = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.Equals(method, "initialize", StringComparison.Ordinal))
+        {
+            return JsonSerializer.SerializeToElement(new { });
+        }
+
+        await _disposedSignal.Task.ConfigureAwait(false);
+        throw new IOException("테스트 transport가 종료되었습니다.");
+    }
+
+    public Task SendNotificationAsync(
+        string method,
+        object? parameters = null,
+        CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            Interlocked.Increment(ref _disposeCount);
+            _disposeStarted.TrySetResult(true);
+            _disposedSignal.TrySetResult(true);
+        }
+
+        if (_blockDispose)
+        {
+            await _releaseDispose.Task.ConfigureAwait(false);
+        }
+
+        if (_disposeFinished.TrySetResult(true))
+        {
+            IsRunning = false;
+            _onDisposed?.Invoke();
+        }
+    }
+
+    public void ReleaseDispose() => _releaseDispose.TrySetResult(true);
+
+    public void RaiseNotification(string method, string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        NotificationReceived?.Invoke(
+            new JsonRpcNotification(method, document.RootElement.Clone()));
+    }
+
+    public void RaiseStderr(string line) => StderrReceived?.Invoke(line);
+    public void RaiseFault(Exception exception) => Faulted?.Invoke(exception);
+}
+
 internal sealed class DelegateAccountQuotaReader : IAccountQuotaReader
 {
     private readonly Func<CodexAccountProfile, CancellationToken, Task<AccountQuotaReadResult>>
