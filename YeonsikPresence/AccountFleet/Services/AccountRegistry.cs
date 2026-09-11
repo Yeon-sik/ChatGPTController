@@ -58,16 +58,6 @@ public sealed class AccountRegistry
         }
     }
 
-    public bool DefaultCodexHomeAvailable
-    {
-        get
-        {
-            var home = GetDefaultCodexHomePath();
-            return home is not null &&
-                   File.Exists(Path.Combine(home, "auth.json"));
-        }
-    }
-
     public bool IsRemovalPending(Guid profileId)
     {
         lock (_gate)
@@ -138,36 +128,13 @@ public sealed class AccountRegistry
         }
     }
 
-    public CodexAccountProfile ImportDefaultProfile(
+    /// <summary>
+    /// Creates an empty monitoring home. Credentials are populated only by a
+    /// subsequent Codex login launched with this profile's CODEX_HOME.
+    /// </summary>
+    public CodexAccountProfile CreateIndependentProfile(
         DateTimeOffset? createdAt = null)
-    {
-        var defaultHome = GetDefaultCodexHomePath();
-        if (defaultHome is null)
-        {
-            throw new FileNotFoundException("기본 Codex CODEX_HOME을 찾지 못했습니다.");
-        }
-
-        var sourceAuthPath = Path.Combine(defaultHome, "auth.json");
-        if (!File.Exists(sourceAuthPath))
-        {
-            throw new FileNotFoundException("기본 Codex auth.json을 찾지 못했습니다.");
-        }
-
-        var profile = CreatePendingProfile(createdAt);
-        try
-        {
-            File.Copy(
-                sourceAuthPath,
-                Path.Combine(profile.CodexHomePath, "auth.json"),
-                overwrite: false);
-            return profile;
-        }
-        catch
-        {
-            RemoveProfile(profile.ProfileId, deleteHome: true);
-            throw;
-        }
-    }
+        => CreatePendingProfile(createdAt);
 
     public AccountBindingResult BindAuthenticatedAccount(
         Guid profileId,
@@ -415,9 +382,6 @@ public sealed class AccountRegistry
                 profile => profile.ProfileId == profileId);
         }
     }
-
-    public static string? GetDefaultCodexHomePath()
-        => CodexSettingsLocator.GetDefaultCodexHomePath();
 
     private void Load()
     {

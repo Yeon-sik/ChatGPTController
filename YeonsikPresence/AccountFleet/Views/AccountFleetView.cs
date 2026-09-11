@@ -48,7 +48,7 @@ public sealed class AccountFleetView : UserControl
     private readonly FlowLayoutPanel _cardsPanel;
     private readonly Label _summaryLabel;
     private readonly Label _noticeLabel;
-    private readonly Button _importDefaultButton;
+    private readonly Button _independentAccountButton;
     private readonly Timer _countdownTimer;
     private readonly List<AccountFleetCard> _cards = [];
 
@@ -82,15 +82,15 @@ public sealed class AccountFleetView : UserControl
             Text = "+ 계정 추가"
         };
         addButton.Click += (_, _) => AddAccountRequested?.Invoke(this, EventArgs.Empty);
-        _importDefaultButton = new Button
+        _independentAccountButton = new Button
         {
-            AccessibleName = "기존 기본 계정 가져오기",
+            AccessibleName = "독립 모니터링 계정 추가",
             AutoSize = true,
-            Text = "기존 기본 계정 가져오기",
+            Text = "독립 모니터링 계정 추가",
             Visible = false
         };
-        _importDefaultButton.Click += (_, _) =>
-            ImportDefaultAccountRequested?.Invoke(this, EventArgs.Empty);
+        _independentAccountButton.Click += (_, _) =>
+            IndependentAccountRequested?.Invoke(this, EventArgs.Empty);
         var refreshButton = new Button
         {
             AccessibleName = "계정 새로고침",
@@ -99,7 +99,7 @@ public sealed class AccountFleetView : UserControl
         };
         refreshButton.Click += (_, _) => RefreshRequested?.Invoke(this, EventArgs.Empty);
         toolbar.Controls.Add(addButton);
-        toolbar.Controls.Add(_importDefaultButton);
+        toolbar.Controls.Add(_independentAccountButton);
         toolbar.Controls.Add(refreshButton);
 
         _summaryLabel = new Label
@@ -156,7 +156,7 @@ public sealed class AccountFleetView : UserControl
     }
 
     public event EventHandler? AddAccountRequested;
-    public event EventHandler? ImportDefaultAccountRequested;
+    public event EventHandler? IndependentAccountRequested;
     public event EventHandler? RefreshRequested;
     public event EventHandler<AccountFleetProfileEventArgs>? LoginRequested;
     public event EventHandler<AccountFleetRenameEventArgs>? RenameRequested;
@@ -179,7 +179,8 @@ public sealed class AccountFleetView : UserControl
         _summaryLabel.Text = FormatSummary(snapshot);
         _noticeLabel.Text = snapshot.Notice ?? string.Empty;
         _noticeLabel.Visible = !string.IsNullOrWhiteSpace(snapshot.Notice);
-        _importDefaultButton.Visible = snapshot.DefaultCodexHomeAvailable;
+        _independentAccountButton.Visible =
+            snapshot.Diagnostics.CodexCliAvailable == true;
 
         _cardsPanel.SuspendLayout();
         try
@@ -387,7 +388,9 @@ internal sealed class AccountFleetCard : GroupBox
         Controls.Add(table);
         Controls.Add(actions);
         RenderQuotaValues(now);
-        _creditValueLabel.Text = FormatCredits(account.ResetCredits);
+        _creditValueLabel.Text = FormatCredits(
+            account.ResetCredits,
+            account.IsStale);
     }
 
     public event EventHandler<AccountFleetProfileEventArgs>? LoginRequested;
@@ -515,16 +518,24 @@ internal sealed class AccountFleetCard : GroupBox
         return $"{usage}{remainingText} · {reset}";
     }
 
-    private static string FormatCredits(ResetCreditCollection? credits)
+    private static string FormatCredits(
+        ResetCreditCollection? credits,
+        bool isStale)
     {
         if (credits is null)
         {
-            return "사용 가능 개수 정보 없음 · 상세 만료 시각 정보 없음";
+            return isStale
+                ? "마지막 확인 개수 정보 없음 · 상세 만료 시각 정보 없음"
+                : "사용 가능 개수 정보 없음 · 상세 만료 시각 정보 없음";
         }
 
         var count = credits.AvailableCount is long available
-            ? $"사용 가능 {available}개"
-            : "사용 가능 개수 정보 없음";
+            ? isStale
+                ? $"마지막 확인 {available}개"
+                : $"사용 가능 {available}개"
+            : isStale
+                ? "마지막 확인 개수 정보 없음"
+                : "사용 가능 개수 정보 없음";
         var expiries = credits.Credits?
             .Select(credit => credit.ExpiresAtLocal)
             .Where(value => value is not null)

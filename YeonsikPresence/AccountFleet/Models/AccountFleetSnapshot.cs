@@ -89,7 +89,6 @@ public sealed record AccountFleetSnapshot
 
     public IReadOnlyList<QuotaAccountSnapshot> Accounts { get; init; } =
         Array.Empty<QuotaAccountSnapshot>();
-    public bool DefaultCodexHomeAvailable { get; init; }
     public AccountFleetDiagnostics Diagnostics { get; init; } = new();
     public string? Notice { get; init; }
     public DateTimeOffset CapturedAt { get; init; } = DateTimeOffset.Now;

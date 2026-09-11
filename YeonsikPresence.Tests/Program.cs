@@ -1585,6 +1585,46 @@ finally
     }
 }
 
+var independentAuthRoot = Path.Combine(
+    Path.GetTempPath(),
+    $"YeonsikPresence-account-fleet-independent-auth-{Guid.NewGuid():N}");
+try
+{
+    var defaultAuthDirectory = Path.Combine(independentAuthRoot, "default");
+    var monitorRegistryRoot = Path.Combine(independentAuthRoot, "fleet");
+    Directory.CreateDirectory(defaultAuthDirectory);
+    var defaultAuthPath = Path.Combine(defaultAuthDirectory, "auth.json");
+    await File.WriteAllTextAsync(defaultAuthPath, "default-auth-v1");
+
+    var independentRegistry = new AccountRegistry(monitorRegistryRoot);
+    var independentProfile = independentRegistry.CreateIndependentProfile();
+    var monitorAuthPath = Path.Combine(
+        independentProfile.CodexHomePath,
+        "auth.json");
+    Check(
+        !File.Exists(monitorAuthPath) &&
+        !string.Equals(
+            Path.GetFullPath(defaultAuthPath),
+            Path.GetFullPath(monitorAuthPath),
+            StringComparison.OrdinalIgnoreCase),
+        "independent monitoring profile starts without copying default auth");
+
+    await File.WriteAllTextAsync(monitorAuthPath, "monitor-auth-v1");
+    await File.WriteAllTextAsync(defaultAuthPath, "default-auth-v2");
+    File.Delete(defaultAuthPath);
+    Check(
+        File.Exists(monitorAuthPath) &&
+        await File.ReadAllTextAsync(monitorAuthPath) == "monitor-auth-v1",
+        "default auth changes or removal do not affect monitor auth");
+}
+finally
+{
+    if (Directory.Exists(independentAuthRoot))
+    {
+        Directory.Delete(independentAuthRoot, recursive: true);
+    }
+}
+
 var quotaTestNow = DateTimeOffset.Parse(
     "2026-09-01T03:00:00+09:00",
     System.Globalization.CultureInfo.InvariantCulture);
@@ -1908,6 +1948,75 @@ finally
     if (Directory.Exists(corruptedQuotaCacheRoot))
     {
         Directory.Delete(corruptedQuotaCacheRoot, recursive: true);
+    }
+}
+
+var quotaStorageFailureRoot = Path.Combine(
+    Path.GetTempPath(),
+    $"YeonsikPresence-account-fleet-quota-storage-failure-{Guid.NewGuid():N}");
+try
+{
+    var storageFailureRegistry = new AccountRegistry(quotaStorageFailureRoot);
+    var storageFailureProfile = storageFailureRegistry.CreatePendingProfile();
+    var storageFailureStore = new QuotaSnapshotStore(
+        quotaStorageFailureRoot);
+    Directory.CreateDirectory(storageFailureStore.FilePath);
+    var storageFailureReader = new DelegateAccountQuotaReader(
+        (_, _) => Task.FromResult(new AccountQuotaReadResult
+        {
+            Account = new AccountSnapshot
+            {
+                Authenticated = true,
+                AccountId = "storage-failure-account",
+                Email = "storage-failure@example.com"
+            },
+            RateLimits = new RateLimitCollection
+            {
+                Fallback = new RateLimitSnapshot
+                {
+                    LimitId = "codex",
+                    Primary = new RateLimitWindow
+                    {
+                        UsedPercent = 27,
+                        WindowDurationMins = QuotaWindowMapper.FiveHourWindowMinutes
+                    }
+                }
+            }
+        }));
+    await using var storageFailureCoordinator =
+        new MultiAccountQuotaCoordinator(
+            storageFailureRegistry,
+            storageFailureReader,
+            quotaSnapshotStore: storageFailureStore,
+            nowProvider: () => quotaTestNow);
+
+    await storageFailureCoordinator.RefreshAsync();
+    var storageFailureSnapshot =
+        storageFailureCoordinator.Current.Accounts.Single();
+    Check(
+        storageFailureSnapshot.Status == AccountFleetStatus.Connected &&
+        storageFailureSnapshot.FiveHour?.UsedPercent == 27 &&
+        storageFailureCoordinator.Current.Diagnostics.LastError?
+            .Contains("quota snapshot 저장 실패", StringComparison.Ordinal) == true &&
+        storageFailureCoordinator.Current.Notice?
+            .Contains("사용량 polling은 계속됩니다", StringComparison.Ordinal) == true,
+        "quota snapshot write failure is diagnosed while polling continues");
+
+    var storageFailureRemoval = await storageFailureCoordinator.RemoveAccountAsync(
+        storageFailureProfile.ProfileId);
+    Check(
+        storageFailureRemoval.Succeeded &&
+        storageFailureCoordinator.Current.Diagnostics.LastError?
+            .Contains("quota snapshot 삭제 실패", StringComparison.Ordinal) == true &&
+        storageFailureCoordinator.Current.Notice?
+            .Contains("사용량 polling은 계속됩니다", StringComparison.Ordinal) == true,
+        "quota snapshot remove failure is diagnosed without blocking account cleanup");
+}
+finally
+{
+    if (Directory.Exists(quotaStorageFailureRoot))
+    {
+        Directory.Delete(quotaStorageFailureRoot, recursive: true);
     }
 }
 
@@ -3009,6 +3118,10 @@ var staleFleetCardRendered = await StaTest.RunAsync(() =>
     using var view = new AccountFleetView();
     view.Render(new AccountFleetSnapshot
     {
+        Diagnostics = new AccountFleetDiagnostics
+        {
+            CodexCliAvailable = true
+        },
         Accounts =
         [
             new QuotaAccountSnapshot
@@ -3031,6 +3144,19 @@ var staleFleetCardRendered = await StaTest.RunAsync(() =>
                     ResetsAt = DateTimeOffset.Now.AddMinutes(-1),
                     ResetTimingState = QuotaResetTimingState.Exact
                 },
+                ResetCredits = new ResetCreditCollection
+                {
+                    AvailableCount = 2,
+                    Credits =
+                    [
+                        new ResetCreditSnapshot
+                        {
+                            Status = "available",
+                            ExpiresAtUnixSeconds =
+                                DateTimeOffset.Now.AddDays(1).ToUnixTimeSeconds()
+                        }
+                    ]
+                },
                 Status = AccountFleetStatus.AuthenticationRequired,
                 LastSuccessfulQueryAt = DateTimeOffset.Now.AddMinutes(-10),
                 IsStale = true
@@ -3048,6 +3174,14 @@ var staleFleetCardRendered = await StaTest.RunAsync(() =>
            labels.Any(label =>
                label.Contains(
                    "사용 35% · 잔여 65%",
+                   StringComparison.Ordinal)) &&
+           labels.Any(label =>
+               label.Contains(
+                   "마지막 확인 2개",
+                   StringComparison.Ordinal)) &&
+           labels.All(label =>
+               !label.Contains(
+                   "사용 가능 2개",
                    StringComparison.Ordinal)) &&
            labels.Any(label =>
                label.Contains(
@@ -3089,11 +3223,15 @@ var liveFleetStatusRendered = await StaTest.RunAsync(() =>
             }
         ]
     });
-    return Descendants(view)
+    var hasLiveStatus = Descendants(view)
         .OfType<Label>()
         .Any(label => label.Text.Contains(
             "정상 · 실시간",
             StringComparison.Ordinal));
+    var hasIndependentLoginButton = Descendants(view)
+        .OfType<Button>()
+        .Any(button => button.Text == "독립 모니터링 계정 추가");
+    return hasLiveStatus && hasIndependentLoginButton;
 });
 Check(
     liveFleetStatusRendered,
