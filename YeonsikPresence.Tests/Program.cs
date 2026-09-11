@@ -684,6 +684,10 @@ try
         !interactiveStartInfo.CreateNoWindow &&
         !interactiveStartInfo.RedirectStandardInput,
         "fleet app-server and login processes receive only their profile CODEX_HOME");
+    Check(
+        interactiveStartInfo.StandardOutputEncoding is null &&
+        interactiveStartInfo.StandardErrorEncoding is null,
+        "interactive Codex login does not combine console output with redirected encoding");
 
     var fleetProfileThree = registry.CreatePendingProfile();
     var officialCredits = new ResetCreditCollection
@@ -1578,6 +1582,332 @@ finally
     if (Directory.Exists(fleetRegistryRoot))
     {
         Directory.Delete(fleetRegistryRoot, recursive: true);
+    }
+}
+
+var quotaTestNow = DateTimeOffset.Parse(
+    "2026-09-01T03:00:00+09:00",
+    System.Globalization.CultureInfo.InvariantCulture);
+var quotaPersistenceRoot = Path.Combine(
+    Path.GetTempPath(),
+    $"YeonsikPresence-account-fleet-quota-persistence-{Guid.NewGuid():N}");
+try
+{
+    var persistenceNow = quotaTestNow;
+    var persistenceRegistry = new AccountRegistry(quotaPersistenceRoot);
+    var persistenceProfile = persistenceRegistry.CreatePendingProfile();
+    var authenticationFailure = false;
+    var usedPercent = 35d;
+    var successfulAt = persistenceNow;
+
+    AccountQuotaReadResult ReadPersistenceAccount(
+        CodexAccountProfile profile,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (authenticationFailure)
+        {
+            return new AccountQuotaReadResult
+            {
+                Account = new AccountSnapshot
+                {
+                    Authenticated = false
+                },
+                AuthenticationFailure = true
+            };
+        }
+
+        return new AccountQuotaReadResult
+        {
+            Account = new AccountSnapshot
+            {
+                Authenticated = true,
+                AccountId = "persistent-account",
+                Email = "persistent@example.com",
+                PlanType = "plus",
+                AccountType = "chatgpt"
+            },
+            RateLimits = new RateLimitCollection
+            {
+                Fallback = new RateLimitSnapshot
+                {
+                    LimitId = "codex",
+                    Primary = new RateLimitWindow
+                    {
+                        UsedPercent = usedPercent,
+                        WindowDurationMins = QuotaWindowMapper.FiveHourWindowMinutes,
+                        ResetsAtUnixSeconds = persistenceNow
+                            .AddMinutes(5)
+                            .ToUnixTimeSeconds()
+                    },
+                    Secondary = new RateLimitWindow
+                    {
+                        UsedPercent = 12,
+                        WindowDurationMins = QuotaWindowMapper.WeeklyWindowMinutes,
+                        ResetsAtUnixSeconds = persistenceNow
+                            .AddDays(2)
+                            .ToUnixTimeSeconds()
+                    }
+                },
+                ResetCredits = new ResetCreditCollection
+                {
+                    AvailableCount = 2,
+                    Credits =
+                    [
+                        new ResetCreditSnapshot
+                        {
+                            Status = "available",
+                            ExpiresAtUnixSeconds = persistenceNow
+                                .AddDays(1)
+                                .ToUnixTimeSeconds()
+                        }
+                    ]
+                }
+            }
+        };
+    }
+
+    await using (var persistenceCoordinator = new MultiAccountQuotaCoordinator(
+                     persistenceRegistry,
+                     new DelegateAccountQuotaReader(
+                         (profile, cancellationToken) =>
+                             Task.FromResult(ReadPersistenceAccount(profile, cancellationToken))),
+                     nowProvider: () => persistenceNow))
+    {
+        await persistenceCoordinator.RefreshAsync();
+        var saved = persistenceCoordinator.Current.Accounts.Single();
+        var persistedJson = await File.ReadAllTextAsync(
+            persistenceCoordinator.QuotaSnapshotPath);
+        Check(
+            saved.Status == AccountFleetStatus.Connected &&
+            !saved.IsStale &&
+            saved.FiveHour?.UsedPercent == 35 &&
+            saved.Weekly?.UsedPercent == 12 &&
+            saved.ResetCredits?.AvailableCount == 2 &&
+            new QuotaSnapshotStore(quotaPersistenceRoot).Load().Count == 1 &&
+            !persistedJson.Contains("access_token", StringComparison.OrdinalIgnoreCase) &&
+            !persistedJson.Contains("refresh_token", StringComparison.OrdinalIgnoreCase) &&
+            !persistedJson.Contains("cookie", StringComparison.OrdinalIgnoreCase) &&
+            !persistedJson.Contains("auth.json", StringComparison.OrdinalIgnoreCase) &&
+            Directory.GetFiles(quotaPersistenceRoot, "*.tmp").Length == 0,
+            "successful quota poll persists only non-secret data with atomic cache replacement");
+
+        authenticationFailure = true;
+        persistenceNow = persistenceNow.AddMinutes(10);
+        await persistenceCoordinator.RefreshAsync();
+        var failed = persistenceCoordinator.Current.Accounts.Single();
+        Check(
+            failed.Status == AccountFleetStatus.AuthenticationRequired &&
+            failed.IsStale &&
+            failed.FiveHour?.UsedPercent == 35 &&
+            failed.Weekly?.UsedPercent == 12 &&
+            failed.ResetCredits?.AvailableCount == 2 &&
+            failed.LastSuccessfulQueryAt == successfulAt,
+            "authentication failure preserves the previous quota and successful-query timestamp");
+    }
+
+    var restartedRegistry = new AccountRegistry(quotaPersistenceRoot);
+    await using (var restartedCoordinator = new MultiAccountQuotaCoordinator(
+                     restartedRegistry,
+                     new DelegateAccountQuotaReader(
+                         (profile, cancellationToken) =>
+                             Task.FromResult(ReadPersistenceAccount(profile, cancellationToken))),
+                     nowProvider: () => persistenceNow))
+    {
+        var hydrated = restartedCoordinator.Current.Accounts.Single();
+        Check(
+            hydrated.IsStale &&
+            hydrated.LastSuccessfulQueryAt == successfulAt &&
+            hydrated.FiveHour?.UsedPercent == 35 &&
+            hydrated.Weekly?.UsedPercent == 12 &&
+            hydrated.ResetCredits?.AvailableCount == 2 &&
+            hydrated.Account?.Email == "persistent@example.com",
+            "coordinator hydrates matching cache before the first server poll");
+
+        authenticationFailure = false;
+        usedPercent = 48;
+        persistenceNow = persistenceNow.AddMinutes(1);
+        await restartedCoordinator.RefreshAsync();
+        var reauthenticated = restartedCoordinator.Current.Accounts.Single();
+        Check(
+            reauthenticated.Status == AccountFleetStatus.Connected &&
+            !reauthenticated.IsStale &&
+            reauthenticated.FiveHour?.UsedPercent == 48 &&
+            reauthenticated.LastSuccessfulQueryAt == persistenceNow &&
+            new QuotaSnapshotStore(quotaPersistenceRoot)
+                .Load()
+                .Single()
+                .FiveHour?.UsedPercent == 48,
+            "successful reauthentication replaces stale data and refreshes the persistent snapshot");
+
+        var removal = await restartedCoordinator.RemoveAccountAsync(
+            persistenceProfile.ProfileId);
+        Check(
+            removal.Succeeded &&
+            new QuotaSnapshotStore(quotaPersistenceRoot).Load().Count == 0,
+            "removing a profile removes its persisted quota snapshot");
+    }
+}
+finally
+{
+    if (Directory.Exists(quotaPersistenceRoot))
+    {
+        Directory.Delete(quotaPersistenceRoot, recursive: true);
+    }
+}
+
+var identityMismatchRoot = Path.Combine(
+    Path.GetTempPath(),
+    $"YeonsikPresence-account-fleet-quota-identity-{Guid.NewGuid():N}");
+try
+{
+    var identityRegistry = new AccountRegistry(identityMismatchRoot);
+    var identityProfile = identityRegistry.CreatePendingProfile();
+    var identityBinding = identityRegistry.BindAuthenticatedAccount(
+        identityProfile.ProfileId,
+        new AccountSnapshot
+        {
+            Authenticated = true,
+            AccountId = "current-account",
+            Email = "current@example.com"
+        });
+    var currentProfile = identityBinding.Profile!;
+    var mismatchedCacheProfile = currentProfile with
+    {
+        IdentityFingerprint = "different-identity-fingerprint"
+    };
+    var identityStore = new QuotaSnapshotStore(identityMismatchRoot);
+    Check(
+        identityStore.TrySave(new QuotaAccountSnapshot
+        {
+            Profile = mismatchedCacheProfile,
+            FiveHour = new QuotaWindowSnapshot
+            {
+                Kind = QuotaWindowKind.FiveHour,
+                UsedPercent = 91
+            },
+            LastSuccessfulQueryAt = quotaTestNow
+        }),
+        "test setup writes a mismatched identity cache");
+
+    await using var identityMismatchCoordinator =
+        new MultiAccountQuotaCoordinator(
+            identityRegistry,
+            new DelegateAccountQuotaReader(
+                (_, _) => Task.FromResult(new AccountQuotaReadResult())),
+            nowProvider: () => quotaTestNow);
+    var identityMismatchSnapshot =
+        identityMismatchCoordinator.Current.Accounts.Single();
+    Check(
+        identityMismatchSnapshot.FiveHour is null &&
+        !identityMismatchSnapshot.IsStale &&
+        new QuotaSnapshotStore(identityMismatchRoot).Load().Count == 0,
+        "identity-mismatched cache is not hydrated and is removed");
+}
+finally
+{
+    if (Directory.Exists(identityMismatchRoot))
+    {
+        Directory.Delete(identityMismatchRoot, recursive: true);
+    }
+}
+
+var runtimeIdentityRoot = Path.Combine(
+    Path.GetTempPath(),
+    $"YeonsikPresence-account-fleet-runtime-identity-{Guid.NewGuid():N}");
+try
+{
+    var runtimeIdentityRegistry = new AccountRegistry(runtimeIdentityRoot);
+    var runtimeIdentityProfile = runtimeIdentityRegistry.CreatePendingProfile();
+    var runtimeIdentityVersion = 0;
+    var runtimeIdentityReader = new DelegateAccountQuotaReader(
+        (_, _) =>
+        {
+            var accountId = runtimeIdentityVersion == 0
+                ? "runtime-old-account"
+                : "runtime-new-account";
+            return Task.FromResult(new AccountQuotaReadResult
+            {
+                Account = new AccountSnapshot
+                {
+                    Authenticated = true,
+                    AccountId = accountId,
+                    Email = $"{accountId}@example.com"
+                },
+                RateLimits = new RateLimitCollection
+                {
+                    Fallback = new RateLimitSnapshot
+                    {
+                        LimitId = "codex",
+                        Primary = new RateLimitWindow
+                        {
+                            UsedPercent = runtimeIdentityVersion == 0 ? 21 : 88,
+                            WindowDurationMins = QuotaWindowMapper.FiveHourWindowMinutes
+                        }
+                    }
+                }
+            });
+        });
+
+    await using var runtimeIdentityCoordinator =
+        new MultiAccountQuotaCoordinator(
+            runtimeIdentityRegistry,
+            runtimeIdentityReader,
+            nowProvider: () => quotaTestNow);
+    await runtimeIdentityCoordinator.RefreshAsync();
+    runtimeIdentityVersion = 1;
+    await runtimeIdentityCoordinator.RefreshAsync();
+    var runtimeIdentitySnapshot =
+        runtimeIdentityCoordinator.Current.Accounts.Single();
+    Check(
+        runtimeIdentitySnapshot.Status == AccountFleetStatus.IdentityConflict &&
+        runtimeIdentitySnapshot.IsStale &&
+        runtimeIdentitySnapshot.FiveHour is null &&
+        runtimeIdentitySnapshot.LastSuccessfulQueryAt is null &&
+        new QuotaSnapshotStore(runtimeIdentityRoot).Load().Count == 0,
+        "runtime identity changes do not reuse or persist the previous account quota");
+}
+finally
+{
+    if (Directory.Exists(runtimeIdentityRoot))
+    {
+        Directory.Delete(runtimeIdentityRoot, recursive: true);
+    }
+}
+
+var corruptedQuotaCacheRoot = Path.Combine(
+    Path.GetTempPath(),
+    $"YeonsikPresence-account-fleet-quota-corrupt-{Guid.NewGuid():N}");
+try
+{
+    var corruptedRegistry = new AccountRegistry(corruptedQuotaCacheRoot);
+    var corruptedProfile = corruptedRegistry.CreatePendingProfile();
+    var corruptedBinding = corruptedRegistry.BindAuthenticatedAccount(
+        corruptedProfile.ProfileId,
+        new AccountSnapshot
+        {
+            Authenticated = true,
+            AccountId = "corrupt-cache-account",
+            Email = "corrupt@example.com"
+        });
+    var corruptedStore = new QuotaSnapshotStore(corruptedQuotaCacheRoot);
+    Directory.CreateDirectory(corruptedQuotaCacheRoot);
+    await File.WriteAllTextAsync(corruptedStore.FilePath, "{ definitely not json");
+    await using var corruptedCoordinator = new MultiAccountQuotaCoordinator(
+        corruptedRegistry,
+        new DelegateAccountQuotaReader(
+            (_, _) => Task.FromResult(new AccountQuotaReadResult())),
+        nowProvider: () => quotaTestNow);
+    Check(
+        corruptedCoordinator.Current.Accounts.Count == 1 &&
+        !corruptedCoordinator.Current.Accounts.Single().IsStale,
+        "corrupted quota cache is ignored without blocking startup");
+}
+finally
+{
+    if (Directory.Exists(corruptedQuotaCacheRoot))
+    {
+        Directory.Delete(corruptedQuotaCacheRoot, recursive: true);
     }
 }
 
@@ -2673,6 +3003,101 @@ var fleetCardRendered = await StaTest.RunAsync(() =>
 Check(
     fleetCardRendered,
     "account fleet card renders quota, reset semantics, and account actions");
+
+var staleFleetCardRendered = await StaTest.RunAsync(() =>
+{
+    using var view = new AccountFleetView();
+    view.Render(new AccountFleetSnapshot
+    {
+        Accounts =
+        [
+            new QuotaAccountSnapshot
+            {
+                Profile = new CodexAccountProfile
+                {
+                    ProfileId = Guid.NewGuid(),
+                    DisplayName = "Stale account"
+                },
+                Account = new AccountSnapshot
+                {
+                    Email = "stale@example.com",
+                    PlanType = "plus"
+                },
+                FiveHour = new QuotaWindowSnapshot
+                {
+                    Kind = QuotaWindowKind.FiveHour,
+                    UsedPercent = 35,
+                    RemainingPercent = 65,
+                    ResetsAt = DateTimeOffset.Now.AddMinutes(-1),
+                    ResetTimingState = QuotaResetTimingState.Exact
+                },
+                Status = AccountFleetStatus.AuthenticationRequired,
+                LastSuccessfulQueryAt = DateTimeOffset.Now.AddMinutes(-10),
+                IsStale = true
+            }
+        ]
+    });
+    var labels = Descendants(view)
+        .OfType<Label>()
+        .Select(label => label.Text)
+        .ToArray();
+    return labels.Any(label =>
+               label.Contains(
+                   "모니터링 인증 만료 · 저장된 데이터 표시",
+                   StringComparison.Ordinal)) &&
+           labels.Any(label =>
+               label.Contains(
+                   "사용 35% · 잔여 65%",
+                   StringComparison.Ordinal)) &&
+           labels.Any(label =>
+               label.Contains(
+                   "초기화 시각 경과 · 현재 사용량 미확인",
+                   StringComparison.Ordinal));
+});
+Check(
+    staleFleetCardRendered,
+    "stale fleet card preserves quota values without inferring a reset");
+
+var liveFleetStatusRendered = await StaTest.RunAsync(() =>
+{
+    using var view = new AccountFleetView();
+    view.Render(new AccountFleetSnapshot
+    {
+        Accounts =
+        [
+            new QuotaAccountSnapshot
+            {
+                Profile = new CodexAccountProfile
+                {
+                    ProfileId = Guid.NewGuid(),
+                    DisplayName = "Live account"
+                },
+                Account = new AccountSnapshot
+                {
+                    Authenticated = true,
+                    Email = "live@example.com"
+                },
+                Status = AccountFleetStatus.Connected,
+                FiveHour = new QuotaWindowSnapshot
+                {
+                    Kind = QuotaWindowKind.FiveHour,
+                    UsedPercent = 5,
+                    RemainingPercent = 95,
+                    ResetsAt = DateTimeOffset.Now.AddMinutes(30),
+                    ResetTimingState = QuotaResetTimingState.Exact
+                }
+            }
+        ]
+    });
+    return Descendants(view)
+        .OfType<Label>()
+        .Any(label => label.Text.Contains(
+            "정상 · 실시간",
+            StringComparison.Ordinal));
+});
+Check(
+    liveFleetStatusRendered,
+    "fresh fleet card reports a live monitoring status");
 
 var remainingOnlyQuotaRendered = await StaTest.RunAsync(() =>
 {
