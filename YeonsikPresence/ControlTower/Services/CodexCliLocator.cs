@@ -81,6 +81,15 @@ public static class CodexCliLocator
             return false;
         }
 
+        foreach (var configured in CodexSettingsLocator.EnumerateCliCandidates())
+        {
+            if (!TryCreateCommand(configured.Path, out command))
+                continue;
+
+            diagnostic = $"{configured.Source}에서 탐지: {configured.Path}";
+            return true;
+        }
+
         foreach (var directory in EnumerateSearchDirectories())
         {
             foreach (var fileName in OperatingSystem.IsWindows()
@@ -96,6 +105,18 @@ public static class CodexCliLocator
             }
         }
 
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var candidate in EnumerateWindowsInstallationCandidates())
+            {
+                if (!TryCreateCommand(candidate, out command))
+                    continue;
+
+                diagnostic = $"Codex 설치 경로에서 탐지: {candidate}";
+                return true;
+            }
+        }
+
         var adjacent = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "codex.exe" : "codex");
         if (File.Exists(adjacent) && TryCreateCommand(adjacent, out command))
         {
@@ -104,7 +125,7 @@ public static class CodexCliLocator
         }
 
         command = null;
-        diagnostic = "codex.exe/codex.cmd를 PATH 또는 앱 디렉터리에서 찾지 못함";
+        diagnostic = "codex.exe/codex.cmd를 PATH, Codex 설치 경로 또는 앱 디렉터리에서 찾지 못함";
         return false;
     }
 
@@ -153,24 +174,76 @@ public static class CodexCliLocator
         return null;
     }
 
+    private static IEnumerable<string> EnumerateWindowsInstallationCandidates()
+    {
+        var localAppData = Environment.GetFolderPath(
+            Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(localAppData))
+            yield break;
+
+        var installRoot = Path.Combine(localAppData, "OpenAI", "Codex", "bin");
+        string[] candidates;
+        try
+        {
+            var candidatePaths = new List<string>
+            {
+                Path.Combine(installRoot, "codex.exe")
+            };
+
+            foreach (var versionDirectory in Directory.GetDirectories(installRoot))
+            {
+                candidatePaths.Add(Path.Combine(versionDirectory, "codex.exe"));
+            }
+
+            candidates = candidatePaths.ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            yield break;
+        }
+
+        foreach (var candidate in candidates
+                     .Where(File.Exists)
+                     .OrderByDescending(GetLastWriteTimeUtcSafe)
+                     .Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            yield return candidate;
+        }
+    }
+
+    private static DateTime GetLastWriteTimeUtcSafe(string path)
+    {
+        try
+        {
+            return File.GetLastWriteTimeUtc(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return DateTime.MinValue;
+        }
+    }
+
     private static IEnumerable<string> EnumerateSearchDirectories()
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        foreach (var part in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var path in CodexSettingsLocator.EnumeratePathValues())
         {
-            string directory;
-            try
+            foreach (var part in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
             {
-                directory = Path.GetFullPath(Environment.ExpandEnvironmentVariables(part.Trim().Trim('"')));
-            }
-            catch
-            {
-                continue;
-            }
+                string directory;
+                try
+                {
+                    directory = Path.GetFullPath(
+                        Environment.ExpandEnvironmentVariables(part.Trim().Trim('"')));
+                }
+                catch
+                {
+                    continue;
+                }
 
-            if (Directory.Exists(directory) && seen.Add(directory))
-                yield return directory;
+                if (Directory.Exists(directory) && seen.Add(directory))
+                    yield return directory;
+            }
         }
     }
 }

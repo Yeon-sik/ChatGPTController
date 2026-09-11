@@ -111,6 +111,39 @@ Check(
     PresenceStatusText.ToDisplay(PresenceStatus.DiscordNotDetected) == "Discord not detected",
     "presence status text transitions");
 
+// Codex persisted settings must remain usable when the GUI is launched from a
+// shortcut, startup entry, or another working directory with no Codex PATH.
+var codexSettingsRoot = Path.Combine(
+    Path.GetTempPath(),
+    $"YeonsikPresence-codex-settings-{Guid.NewGuid():N}");
+try
+{
+    var configDirectory = Path.Combine(codexSettingsRoot, "settings");
+    var configuredHome = Path.Combine(codexSettingsRoot, "profile-home");
+    var configuredCli = Path.Combine(codexSettingsRoot, "bin", "codex.exe");
+    Directory.CreateDirectory(configDirectory);
+    var configPath = Path.Combine(configDirectory, "config.toml");
+    await File.WriteAllTextAsync(
+        configPath,
+        $"""
+        [mcp_servers.node_repl.env]
+        CODEX_HOME = '{configuredHome}'
+        CODEX_CLI_PATH = '{configuredCli}' # persisted Codex executable
+        """);
+    Check(
+        CodexSettingsLocator.TryRead(configPath, out var parsedCodexSettings) &&
+        parsedCodexSettings?.CodexHomePath == Path.GetFullPath(configuredHome) &&
+        parsedCodexSettings.CodexCliPath == Path.GetFullPath(configuredCli),
+        "Codex config resolves CODEX_HOME and CODEX_CLI_PATH independently of the working directory");
+}
+finally
+{
+    if (Directory.Exists(codexSettingsRoot))
+    {
+        Directory.Delete(codexSettingsRoot, recursive: true);
+    }
+}
+
 // Discord presence projection from the control-tower snapshot.
 var presenceNow = DateTimeOffset.FromUnixTimeSeconds(1_785_452_400);
 var presenceResetAt = presenceNow.AddHours(2).AddMinutes(14);

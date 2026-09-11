@@ -417,23 +417,7 @@ public sealed class AccountRegistry
     }
 
     public static string? GetDefaultCodexHomePath()
-    {
-        var configuredHome = Environment.GetEnvironmentVariable("CODEX_HOME");
-        var home = string.IsNullOrWhiteSpace(configuredHome)
-            ? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".codex")
-            : Environment.ExpandEnvironmentVariables(configuredHome);
-        try
-        {
-            return Path.GetFullPath(home);
-        }
-        catch (Exception ex) when (
-            ex is ArgumentException or NotSupportedException)
-        {
-            return null;
-        }
-    }
+        => CodexSettingsLocator.GetDefaultCodexHomePath();
 
     private void Load()
     {

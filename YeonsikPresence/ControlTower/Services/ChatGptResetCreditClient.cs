@@ -43,12 +43,11 @@ public sealed class ChatGptResetCreditClient :
 
     public static ChatGptResetCreditClient CreateDefault()
     {
-        var configuredHome = Environment.GetEnvironmentVariable("CODEX_HOME");
-        var codexHome = string.IsNullOrWhiteSpace(configuredHome)
-            ? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".codex")
-            : Environment.ExpandEnvironmentVariables(configuredHome);
+        var codexHome = CodexSettingsLocator.GetDefaultCodexHomePath()
+                        ?? Path.Combine(
+                            Environment.GetFolderPath(
+                                Environment.SpecialFolder.UserProfile),
+                            ".codex");
         return CreateForCodexHome(codexHome);
     }
 
