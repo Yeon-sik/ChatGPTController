@@ -224,6 +224,7 @@ public sealed class AccountFleetView : UserControl
             }
 
             ResizeCards();
+            UiStyles.ApplyControlTree(this);
         }
         finally
         {
@@ -520,13 +521,18 @@ internal sealed class AccountFleetCard : UiCardGroupBox
         table.Controls.Add(valueLabel, 1, row);
     }
 
-    private static Label CreateValueLabel() => new()
+    private static Label CreateValueLabel()
     {
-        AutoEllipsis = true,
-        Dock = DockStyle.Fill,
-        Padding = new Padding(0, UiTheme.Space1, 0, 2),
-        Font = UiTheme.BodyFont
-    };
+        var label = new Label
+        {
+            AutoEllipsis = true,
+            Dock = DockStyle.Fill,
+            Padding = new Padding(0, UiTheme.Space1, 0, 2),
+            Font = UiTheme.BodyFont
+        };
+        UiStyles.ApplyLabel(label, UiSemanticTextRole.Primary);
+        return label;
+    }
 
     private static Button CreateButton(string text) => new()
     {
