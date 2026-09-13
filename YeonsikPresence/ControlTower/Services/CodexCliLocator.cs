@@ -45,6 +45,8 @@ public sealed record CodexCliCommand(
         startInfo.RedirectStandardInput = false;
         startInfo.RedirectStandardOutput = false;
         startInfo.RedirectStandardError = false;
+        startInfo.StandardOutputEncoding = null;
+        startInfo.StandardErrorEncoding = null;
         return startInfo;
     }
 }

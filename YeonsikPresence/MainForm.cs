@@ -46,7 +46,7 @@ public partial class MainForm : Form
         _controlTowerView.OpenLogFolderRequested += (_, _) => OpenLogFolder();
         _accountFleet.SnapshotChanged += OnAccountFleetSnapshotChanged;
         _accountFleetView.AddAccountRequested += (_, _) => AddAccount();
-        _accountFleetView.ImportDefaultAccountRequested += (_, _) => ImportDefaultAccount();
+        _accountFleetView.IndependentAccountRequested += (_, _) => AddIndependentAccount();
         _accountFleetView.RefreshRequested += (_, _) => _accountFleet.RequestRefresh();
         _accountFleetView.LoginRequested += (_, args) => LoginAccount(args.ProfileId);
         _accountFleetView.RenameRequested += (_, args) =>
@@ -328,18 +328,18 @@ public partial class MainForm : Form
         }
     }
 
-    private void ImportDefaultAccount()
+    private void AddIndependentAccount()
     {
         try
         {
-            _accountFleet.ImportDefaultAccount();
+            _accountFleet.AddIndependentAccount();
         }
         catch (Exception ex)
         {
-            _logger.Error("Default Codex account import failed", ex);
+            _logger.Error("Independent Account Fleet login launch failed", ex);
             MessageBox.Show(
                 this,
-                "기본 Codex 로그인 계정을 가져오지 못했습니다. 앱 로그를 확인하세요.",
+                "독립 모니터링 로그인 창을 열 수 없습니다. 앱 로그를 확인하세요.",
                 Text,
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);

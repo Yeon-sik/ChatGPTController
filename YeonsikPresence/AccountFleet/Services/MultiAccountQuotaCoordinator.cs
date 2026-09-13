@@ -25,6 +25,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
     private readonly TimeSpan _profilePollShutdownTimeout;
     private readonly TimeSpan _resetCreditFallbackCacheTtl;
     private readonly Func<DateTimeOffset> _nowProvider;
+    private readonly QuotaSnapshotStore _quotaSnapshotStore;
     private readonly SemaphoreSlim _queryConcurrency;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly ConcurrentDictionary<Guid, QuotaAccountSnapshot> _lastSnapshots = new();
@@ -55,7 +56,8 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
         Func<DateTimeOffset>? nowProvider = null,
         TimeSpan? profilePollTimeout = null,
         TimeSpan? profilePollShutdownTimeout = null,
-        TimeSpan? resetCreditFallbackCacheTtl = null)
+        TimeSpan? resetCreditFallbackCacheTtl = null,
+        QuotaSnapshotStore? quotaSnapshotStore = null)
     {
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _quotaReader = quotaReader;
@@ -77,9 +79,13 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             AccountFleetSettings.DefaultResetCreditFallbackCacheTtl,
             nameof(resetCreditFallbackCacheTtl));
         _nowProvider = nowProvider ?? (() => DateTimeOffset.Now);
+        _quotaSnapshotStore = quotaSnapshotStore ??
+                              new QuotaSnapshotStore(_registry.RootPath);
         _queryConcurrency = new SemaphoreSlim(
             _maxConcurrentQueries,
             _maxConcurrentQueries);
+        HydrateQuotaSnapshots();
+        Current = BuildSnapshot(_registry.Profiles, _nowProvider());
         _scheduler = new QuotaPollScheduler(
             RefreshAsync,
             pollInterval ?? TimeSpan.FromSeconds(30));
@@ -124,6 +130,72 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
 
     public int ResetCreditFallbackCacheEntryCount =>
         _resetCreditFallbackCache.Count;
+
+    public string QuotaSnapshotPath => _quotaSnapshotStore.FilePath;
+
+    private void HydrateQuotaSnapshots()
+    {
+        var profiles = _registry.Profiles.ToDictionary(
+            profile => profile.ProfileId);
+        foreach (var cached in _quotaSnapshotStore.Load())
+        {
+            if (!profiles.TryGetValue(cached.ProfileId, out var profile) ||
+                !HasMatchingIdentity(profile, cached))
+            {
+                TryRemoveQuotaSnapshot(cached.ProfileId);
+                continue;
+            }
+
+            _lastSnapshots[profile.ProfileId] = cached.ToStaleSnapshot(
+                profile,
+                _nowProvider());
+        }
+    }
+
+    private static bool HasMatchingIdentity(
+        CodexAccountProfile profile,
+        QuotaSnapshotCacheEntry cached) =>
+        !string.IsNullOrWhiteSpace(profile.IdentityFingerprint) &&
+        !string.IsNullOrWhiteSpace(cached.IdentityFingerprint) &&
+        string.Equals(
+            profile.IdentityFingerprint,
+            cached.IdentityFingerprint,
+            StringComparison.Ordinal);
+
+    private bool TrySaveQuotaSnapshot(QuotaAccountSnapshot snapshot)
+    {
+        if (_quotaSnapshotStore.TrySave(snapshot))
+        {
+            return true;
+        }
+
+        ReportQuotaSnapshotStorageFailure("저장", snapshot.Profile.ProfileId);
+        return false;
+    }
+
+    private bool TryRemoveQuotaSnapshot(Guid profileId)
+    {
+        if (_quotaSnapshotStore.TryRemove(profileId))
+        {
+            return true;
+        }
+
+        ReportQuotaSnapshotStorageFailure("삭제", profileId);
+        return false;
+    }
+
+    private void ReportQuotaSnapshotStorageFailure(
+        string operation,
+        Guid profileId)
+    {
+        _lastError =
+            $"Account Fleet quota snapshot {operation} 실패 (profile {profileId:N})";
+        var notice =
+            $"quota snapshot {operation} 실패 · 사용량 polling은 계속됩니다.";
+        _notice = string.IsNullOrWhiteSpace(_notice)
+            ? notice
+            : $"{_notice} · {notice}";
+    }
 
     public void Start()
     {
@@ -205,7 +277,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
     public CodexAccountProfile AddAccountAndStartLogin()
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        var profile = _registry.CreatePendingProfile(_nowProvider());
+        var profile = _registry.CreateIndependentProfile(_nowProvider());
         try
         {
             _lastSnapshots[profile.ProfileId] = new QuotaAccountSnapshot
@@ -229,20 +301,10 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
         }
     }
 
-    public CodexAccountProfile ImportDefaultAccount()
+    public CodexAccountProfile AddIndependentAccount()
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        var profile = _registry.ImportDefaultProfile(_nowProvider());
-        _lastSnapshots[profile.ProfileId] = new QuotaAccountSnapshot
-        {
-            Profile = profile,
-            Status = AccountFleetStatus.Connecting,
-            StatusDetail = "기본 CODEX_HOME 인증 가져옴 · 검증 대기",
-            CapturedAt = _nowProvider()
-        };
-        Publish(BuildSnapshot(_registry.Profiles, _nowProvider()));
-        RequestRefresh();
-        return profile;
+        return AddAccountAndStartLogin();
     }
 
     public void StartLogin(Guid profileId)
@@ -357,6 +419,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             _lastSnapshots.TryRemove(profileId, out _);
             _cleanupPendingDetails.TryRemove(profileId, out _);
             ClearFallbackCache(profileId);
+            TryRemoveQuotaSnapshot(profileId);
             RefreshRegistrySnapshot();
             return result;
         }
@@ -682,6 +745,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
                             ClearFallbackCache(profile.ProfileId);
                             _notice =
                                 $"이미 등록된 계정입니다: {binding.ExistingProfile.DisplayName}";
+                            TryRemoveQuotaSnapshot(profile.ProfileId);
                         }
                         else
                         {
@@ -713,13 +777,22 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
 
                 case AccountBindingStatus.IdentityChanged:
                     ClearFallbackCache(profile.ProfileId);
-                    _lastSnapshots[profile.ProfileId] = BuildFailureSnapshot(
-                        profile,
-                        previous,
-                        account,
-                        AccountFleetStatus.IdentityConflict,
-                        "기존 프로필의 계정 identity가 변경되었습니다. 중복 방지를 위해 갱신하지 않았습니다.",
-                        now);
+                    // The profile is intentionally not rebound to a different
+                    // identity. Do not display the old account's quota while
+                    // the new authentication is being rejected, and remove
+                    // its persistent projection so it cannot be hydrated on
+                    // the next app start.
+                    _lastSnapshots[profile.ProfileId] = new QuotaAccountSnapshot
+                    {
+                        Profile = profile,
+                        Account = account,
+                        Status = AccountFleetStatus.IdentityConflict,
+                        StatusDetail =
+                            "기존 프로필의 계정 identity가 변경되었습니다. 중복 방지를 위해 갱신하지 않았습니다.",
+                        IsStale = true,
+                        CapturedAt = now
+                    };
+                    TryRemoveQuotaSnapshot(profile.ProfileId);
                     return;
 
                 case AccountBindingStatus.NoStableIdentity:
@@ -779,7 +852,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             read.RateLimits,
             QuotaWindowKind.Weekly,
             previous?.Weekly);
-        _lastSnapshots[profile.ProfileId] = new QuotaAccountSnapshot
+        var successfulSnapshot = new QuotaAccountSnapshot
         {
             Profile = profile,
             Account = account ?? previous?.Account,
@@ -793,6 +866,8 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             IsStale = false,
             CapturedAt = now
         };
+        _lastSnapshots[profile.ProfileId] = successfulSnapshot;
+        TrySaveQuotaSnapshot(successfulSnapshot);
     }
 
     private QuotaAccountSnapshot BuildFailureSnapshot(
@@ -813,7 +888,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
         return baseline with
         {
             Profile = profile,
-            Account = account ?? previous?.Account,
+            Account = MergeAccountDisplay(baseline.Account, account),
             ResetCredits = hasFreshCredits
                 ? rateLimits!.ResetCredits
                 : baseline.ResetCredits,
@@ -824,6 +899,29 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             StatusDetail = detail,
             IsStale = true,
             CapturedAt = now
+        };
+    }
+
+    private static AccountSnapshot? MergeAccountDisplay(
+        AccountSnapshot? previous,
+        AccountSnapshot? current)
+    {
+        if (current is null)
+        {
+            return previous;
+        }
+
+        if (previous is null)
+        {
+            return current;
+        }
+
+        return current with
+        {
+            AccountId = current.AccountId ?? previous.AccountId,
+            Email = current.Email ?? previous.Email,
+            PlanType = current.PlanType ?? previous.PlanType,
+            AccountType = current.AccountType ?? previous.AccountType
         };
     }
 
@@ -888,7 +986,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
                         IsStale = true
                     };
                 }
-                else if (useConnectingStatus)
+                else if (useConnectingStatus && !snapshot.IsStale)
                 {
                     snapshot = snapshot with
                     {
@@ -907,7 +1005,6 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
         return new AccountFleetSnapshot
         {
             Accounts = accounts,
-            DefaultCodexHomeAvailable = _registry.DefaultCodexHomeAvailable,
             Diagnostics = new AccountFleetDiagnostics
             {
                 CodexCliAvailable = _codexCliAvailable,

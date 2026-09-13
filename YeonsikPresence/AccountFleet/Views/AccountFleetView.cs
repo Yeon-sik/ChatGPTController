@@ -48,7 +48,7 @@ public sealed class AccountFleetView : UserControl
     private readonly FlowLayoutPanel _cardsPanel;
     private readonly Label _summaryLabel;
     private readonly Label _noticeLabel;
-    private readonly Button _importDefaultButton;
+    private readonly Button _independentAccountButton;
     private readonly Timer _countdownTimer;
     private readonly List<AccountFleetCard> _cards = [];
 
@@ -82,15 +82,15 @@ public sealed class AccountFleetView : UserControl
             Text = "+ 계정 추가"
         };
         addButton.Click += (_, _) => AddAccountRequested?.Invoke(this, EventArgs.Empty);
-        _importDefaultButton = new Button
+        _independentAccountButton = new Button
         {
-            AccessibleName = "기존 기본 계정 가져오기",
+            AccessibleName = "독립 모니터링 계정 추가",
             AutoSize = true,
-            Text = "기존 기본 계정 가져오기",
+            Text = "독립 모니터링 계정 추가",
             Visible = false
         };
-        _importDefaultButton.Click += (_, _) =>
-            ImportDefaultAccountRequested?.Invoke(this, EventArgs.Empty);
+        _independentAccountButton.Click += (_, _) =>
+            IndependentAccountRequested?.Invoke(this, EventArgs.Empty);
         var refreshButton = new Button
         {
             AccessibleName = "계정 새로고침",
@@ -99,7 +99,7 @@ public sealed class AccountFleetView : UserControl
         };
         refreshButton.Click += (_, _) => RefreshRequested?.Invoke(this, EventArgs.Empty);
         toolbar.Controls.Add(addButton);
-        toolbar.Controls.Add(_importDefaultButton);
+        toolbar.Controls.Add(_independentAccountButton);
         toolbar.Controls.Add(refreshButton);
 
         _summaryLabel = new Label
@@ -156,7 +156,7 @@ public sealed class AccountFleetView : UserControl
     }
 
     public event EventHandler? AddAccountRequested;
-    public event EventHandler? ImportDefaultAccountRequested;
+    public event EventHandler? IndependentAccountRequested;
     public event EventHandler? RefreshRequested;
     public event EventHandler<AccountFleetProfileEventArgs>? LoginRequested;
     public event EventHandler<AccountFleetRenameEventArgs>? RenameRequested;
@@ -179,7 +179,8 @@ public sealed class AccountFleetView : UserControl
         _summaryLabel.Text = FormatSummary(snapshot);
         _noticeLabel.Text = snapshot.Notice ?? string.Empty;
         _noticeLabel.Visible = !string.IsNullOrWhiteSpace(snapshot.Notice);
-        _importDefaultButton.Visible = snapshot.DefaultCodexHomeAvailable;
+        _independentAccountButton.Visible =
+            snapshot.Diagnostics.CodexCliAvailable == true;
 
         _cardsPanel.SuspendLayout();
         try
@@ -220,7 +221,8 @@ public sealed class AccountFleetView : UserControl
     {
         var accounts = snapshot.Accounts ?? Array.Empty<QuotaAccountSnapshot>();
         var connected = accounts.Count(account =>
-            account.Status == AccountFleetStatus.Connected);
+            account.Status == AccountFleetStatus.Connected &&
+            !account.IsStale);
         var pending = accounts.Count(account =>
             account.Status == AccountFleetStatus.PendingLogin ||
             account.Status == AccountFleetStatus.AuthenticationRequired ||
@@ -275,6 +277,7 @@ internal sealed class AccountFleetCard : GroupBox
     private readonly Label _fiveHourValueLabel;
     private readonly Label _weeklyValueLabel;
     private readonly Label _creditValueLabel;
+    private readonly bool _isStale;
 
     public AccountFleetCard(
         QuotaAccountSnapshot account,
@@ -284,6 +287,7 @@ internal sealed class AccountFleetCard : GroupBox
     {
         _fiveHour = account.FiveHour;
         _weekly = account.Weekly;
+        _isStale = account.IsStale;
         AutoSize = false;
         Height = 250;
         Padding = new Padding(8, 18, 8, 8);
@@ -318,11 +322,13 @@ internal sealed class AccountFleetCard : GroupBox
             2,
             "인증/조회 상태",
             FormatStatus(account),
-            account.Status is AccountFleetStatus.Connected
+            account.Status is AccountFleetStatus.Connected && !account.IsStale
                 ? Color.ForestGreen
                 : account.Status is AccountFleetStatus.AuthenticationRequired
                     ? Color.Firebrick
-                    : SystemColors.ControlText);
+                    : account.IsStale
+                        ? Color.DarkGoldenrod
+                        : SystemColors.ControlText);
 
         _fiveHourValueLabel = CreateValueLabel();
         _weeklyValueLabel = CreateValueLabel();
@@ -382,7 +388,9 @@ internal sealed class AccountFleetCard : GroupBox
         Controls.Add(table);
         Controls.Add(actions);
         RenderQuotaValues(now);
-        _creditValueLabel.Text = FormatCredits(account.ResetCredits);
+        _creditValueLabel.Text = FormatCredits(
+            account.ResetCredits,
+            account.IsStale);
     }
 
     public event EventHandler<AccountFleetProfileEventArgs>? LoginRequested;
@@ -394,8 +402,8 @@ internal sealed class AccountFleetCard : GroupBox
 
     private void RenderQuotaValues(DateTimeOffset now)
     {
-        _fiveHourValueLabel.Text = FormatQuota(_fiveHour, now);
-        _weeklyValueLabel.Text = FormatQuota(_weekly, now);
+        _fiveHourValueLabel.Text = FormatQuota(_fiveHour, now, _isStale);
+        _weeklyValueLabel.Text = FormatQuota(_weekly, now, _isStale);
     }
 
     private static void AddRow(
@@ -451,7 +459,10 @@ internal sealed class AccountFleetCard : GroupBox
 
     private static string FormatStatus(QuotaAccountSnapshot account)
     {
-        var status = account.Status switch
+        var status = account.Status == AccountFleetStatus.Connected &&
+                     !account.IsStale
+            ? "정상 · 실시간"
+            : account.Status switch
         {
             AccountFleetStatus.Connected => "정상",
             AccountFleetStatus.PendingLogin => "로그인 대기",
@@ -465,7 +476,12 @@ internal sealed class AccountFleetCard : GroupBox
         };
         if (account.IsStale)
         {
-            status += " · 마지막 정상 데이터 유지";
+            status = account.Status == AccountFleetStatus.AuthenticationRequired &&
+                     account.LastSuccessfulQueryAt is not null
+                ? "모니터링 인증 만료 · 저장된 데이터 표시"
+                : account.LastSuccessfulQueryAt is { } lastSuccessful
+                    ? $"마지막 정상 데이터 · {FormatDateTime(lastSuccessful)}"
+                    : $"{status} · 현재 데이터 미확인";
         }
 
         return string.IsNullOrWhiteSpace(account.StatusDetail)
@@ -475,7 +491,8 @@ internal sealed class AccountFleetCard : GroupBox
 
     private static string FormatQuota(
         QuotaWindowSnapshot? quota,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool isStale)
     {
         if (quota is null)
         {
@@ -494,21 +511,31 @@ internal sealed class AccountFleetCard : GroupBox
         var reset = quota.ResetTimingState == QuotaResetTimingState.NotStartedUnknown
             ? quota.ResetTimingNote ?? "미개시 / 초기화 시각 미확정"
             : quota.ResetsAt is { } resetsAt
-                ? $"초기화 {FormatDateTime(resetsAt)} · {FormatCountdown(resetsAt, now)}"
+                ? isStale && resetsAt <= now
+                    ? $"초기화 {FormatDateTime(resetsAt)} · 초기화 시각 경과 · 현재 사용량 미확인"
+                    : $"초기화 {FormatDateTime(resetsAt)} · {FormatCountdown(resetsAt, now)}"
                 : "초기화 시각 정보 없음";
         return $"{usage}{remainingText} · {reset}";
     }
 
-    private static string FormatCredits(ResetCreditCollection? credits)
+    private static string FormatCredits(
+        ResetCreditCollection? credits,
+        bool isStale)
     {
         if (credits is null)
         {
-            return "사용 가능 개수 정보 없음 · 상세 만료 시각 정보 없음";
+            return isStale
+                ? "마지막 확인 개수 정보 없음 · 상세 만료 시각 정보 없음"
+                : "사용 가능 개수 정보 없음 · 상세 만료 시각 정보 없음";
         }
 
         var count = credits.AvailableCount is long available
-            ? $"사용 가능 {available}개"
-            : "사용 가능 개수 정보 없음";
+            ? isStale
+                ? $"마지막 확인 {available}개"
+                : $"사용 가능 {available}개"
+            : isStale
+                ? "마지막 확인 개수 정보 없음"
+                : "사용 가능 개수 정보 없음";
         var expiries = credits.Credits?
             .Select(credit => credit.ExpiresAtLocal)
             .Where(value => value is not null)
