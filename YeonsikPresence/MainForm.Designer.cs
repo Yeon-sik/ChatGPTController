@@ -24,21 +24,30 @@ partial class MainForm
     {
         components = new System.ComponentModel.Container();
 
-        mainTabs = new TabControl { Dock = DockStyle.Fill };
+        mainTabs = new TabControl
+        {
+            Dock = DockStyle.Fill,
+            Margin = Padding.Empty,
+            Padding = new Point(10, 4)
+        };
+        UiStyles.ApplySegmentedTabs(mainTabs);
         controlTowerTabPage = new TabPage("작업 관제탑")
         {
-            Padding = new Padding(3),
-            UseVisualStyleBackColor = true
+            BackColor = UiTheme.WorkspaceBackground,
+            Padding = new Padding(UiTheme.Space2),
+            UseVisualStyleBackColor = false
         };
         accountFleetTabPage = new TabPage("계정 Fleet")
         {
-            Padding = new Padding(3),
-            UseVisualStyleBackColor = true
+            BackColor = UiTheme.WorkspaceBackground,
+            Padding = new Padding(UiTheme.Space2),
+            UseVisualStyleBackColor = false
         };
         discordTabPage = new TabPage("디스코드 송신")
         {
-            Padding = new Padding(3),
-            UseVisualStyleBackColor = true
+            BackColor = UiTheme.WorkspaceBackground,
+            Padding = new Padding(UiTheme.Space2),
+            UseVisualStyleBackColor = false
         };
         mainTabs.TabPages.AddRange([
             controlTowerTabPage,
@@ -50,10 +59,12 @@ partial class MainForm
         var table = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Padding = new Padding(18),
+            BackColor = UiTheme.Surface,
+            Padding = new Padding(UiTheme.Space4),
             ColumnCount = 2,
             AutoSize = true
         };
+        UiStyles.ApplyCardSurface(table);
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
 
@@ -70,16 +81,20 @@ partial class MainForm
             Dock = DockStyle.Fill,
             AutoSize = true,
             FlowDirection = FlowDirection.RightToLeft,
-            Padding = new Padding(0, 12, 0, 0)
+            Padding = new Padding(0, UiTheme.Space3, 0, 0)
         };
 
         var minimize = new Button { Text = "최소 모드", AutoSize = true };
+        UiStyles.ApplyButton(minimize, UiButtonStyle.Ghost);
         minimize.Click += MinimizeButton_Click;
         var settings = new Button { Text = "Settings", AutoSize = true };
+        UiStyles.ApplyButton(settings, UiButtonStyle.Secondary);
         settings.Click += SettingsButton_Click;
         var stop = new Button { Text = "Stop Presence", AutoSize = true };
+        UiStyles.ApplyButton(stop, UiButtonStyle.Danger);
         stop.Click += StopButton_Click;
         var apply = new Button { Text = "Apply Presence", AutoSize = true };
+        UiStyles.ApplyButton(apply, UiButtonStyle.Primary);
         apply.Click += ApplyButton_Click;
 
         buttons.Controls.AddRange([minimize, settings, stop, apply]);
@@ -109,6 +124,8 @@ partial class MainForm
         discordTabPage.Controls.Add(table);
         Controls.Add(mainTabs);
 
+        UiStyles.ApplyForm(this);
+        BackColor = UiTheme.AppBackground;
         AutoScaleMode = AutoScaleMode.Font;
         ClientSize = new Size(1180, 760);
         MinimumSize = new Size(900, 600);
@@ -127,7 +144,9 @@ partial class MainForm
             Text = caption,
             AutoSize = true,
             Anchor = AnchorStyles.Left,
-            Padding = new Padding(0, 5, 8, 5)
+            Padding = new Padding(0, UiTheme.Space1, UiTheme.Space2, UiTheme.Space1),
+            ForeColor = UiTheme.TextSecondary,
+            Font = UiTheme.SmallSemiboldFont
         };
         value = new Label
         {
@@ -136,7 +155,9 @@ partial class MainForm
             Anchor = AnchorStyles.Left,
             AutoEllipsis = true,
             MaximumSize = new Size(290, 0),
-            Padding = new Padding(0, 5, 0, 5)
+            Padding = new Padding(0, UiTheme.Space1, 0, UiTheme.Space1),
+            ForeColor = UiTheme.TextPrimary,
+            Font = UiTheme.BodyFont
         };
 
         table.Controls.Add(label, 0, row);

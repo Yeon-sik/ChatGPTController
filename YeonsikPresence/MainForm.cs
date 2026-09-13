@@ -175,10 +175,10 @@ public partial class MainForm : Form
 
         statusValueLabel.Text = PresenceStatusText.ToDisplay(status);
         statusValueLabel.ForeColor = status is PresenceStatus.PresenceActive
-            ? Color.ForestGreen
+            ? UiTheme.Success
             : status is PresenceStatus.InvalidSettings or PresenceStatus.ConnectionFailed
-                ? Color.Firebrick
-                : SystemColors.ControlText;
+                ? UiTheme.Danger
+                : UiTheme.TextPrimary;
     }
 
     private void ApplyButton_Click(object? sender, EventArgs e)

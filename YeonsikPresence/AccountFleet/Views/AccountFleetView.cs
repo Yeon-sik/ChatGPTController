@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq;
 using YeonsikPresence.AccountFleet.Models;
 using YeonsikPresence.ControlTower.Models;
+using YeonsikPresence;
 using Timer = System.Windows.Forms.Timer;
 
 namespace YeonsikPresence.AccountFleet.Views;
@@ -54,14 +55,15 @@ public sealed class AccountFleetView : UserControl
 
     public AccountFleetView()
     {
-        BackColor = SystemColors.Control;
+        BackColor = UiTheme.WorkspaceBackground;
         Dock = DockStyle.Fill;
 
         var root = new TableLayoutPanel
         {
             ColumnCount = 1,
             Dock = DockStyle.Fill,
-            Padding = new Padding(12),
+            BackColor = UiTheme.WorkspaceBackground,
+            Padding = new Padding(UiTheme.Space3),
             RowCount = 3
         };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
@@ -81,6 +83,7 @@ public sealed class AccountFleetView : UserControl
             AutoSize = true,
             Text = "+ 계정 추가"
         };
+        UiStyles.ApplyButton(addButton, UiButtonStyle.Primary);
         addButton.Click += (_, _) => AddAccountRequested?.Invoke(this, EventArgs.Empty);
         _independentAccountButton = new Button
         {
@@ -89,6 +92,7 @@ public sealed class AccountFleetView : UserControl
             Text = "독립 모니터링 계정 추가",
             Visible = false
         };
+        UiStyles.ApplyButton(_independentAccountButton, UiButtonStyle.Secondary);
         _independentAccountButton.Click += (_, _) =>
             IndependentAccountRequested?.Invoke(this, EventArgs.Empty);
         var refreshButton = new Button
@@ -97,6 +101,7 @@ public sealed class AccountFleetView : UserControl
             AutoSize = true,
             Text = "새로고침"
         };
+        UiStyles.ApplyButton(refreshButton, UiButtonStyle.Ghost);
         refreshButton.Click += (_, _) => RefreshRequested?.Invoke(this, EventArgs.Empty);
         toolbar.Controls.Add(addButton);
         toolbar.Controls.Add(_independentAccountButton);
@@ -106,15 +111,19 @@ public sealed class AccountFleetView : UserControl
         {
             AutoEllipsis = true,
             Dock = DockStyle.Fill,
-            Padding = new Padding(3, 8, 3, 3),
+            Padding = new Padding(UiTheme.Space1, UiTheme.Space2, UiTheme.Space1, UiTheme.Space1),
+            ForeColor = UiTheme.TextSecondary,
+            Font = UiTheme.SmallSemiboldFont,
             Text = "계정 0개 · 조회 대기"
         };
         _noticeLabel = new Label
         {
             AutoEllipsis = true,
             Dock = DockStyle.Fill,
-            ForeColor = Color.DarkGoldenrod,
-            Padding = new Padding(3, 8, 3, 3),
+            ForeColor = UiTheme.Warning,
+            BackColor = UiTheme.WarningSurface,
+            Padding = new Padding(UiTheme.Space1, UiTheme.Space2, UiTheme.Space1, UiTheme.Space1),
+            Font = UiTheme.SmallFont,
             Visible = false
         };
 
@@ -132,10 +141,10 @@ public sealed class AccountFleetView : UserControl
         _cardsPanel = new FlowLayoutPanel
         {
             AutoScroll = true,
-            BackColor = Color.FromArgb(245, 245, 245),
+            BackColor = UiTheme.SurfaceSubtle,
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.TopDown,
-            Padding = new Padding(8),
+            Padding = new Padding(UiTheme.Space2),
             WrapContents = false
         };
         _cardsPanel.Resize += (_, _) => ResizeCards();
@@ -270,7 +279,7 @@ public sealed class AccountFleetView : UserControl
     }
 }
 
-internal sealed class AccountFleetCard : GroupBox
+internal sealed class AccountFleetCard : UiCardGroupBox
 {
     private readonly QuotaWindowSnapshot? _fiveHour;
     private readonly QuotaWindowSnapshot? _weekly;
@@ -290,7 +299,8 @@ internal sealed class AccountFleetCard : GroupBox
         _isStale = IsStaleForDisplay(account);
         AutoSize = false;
         Height = 292;
-        Padding = new Padding(8, 18, 8, 8);
+        BackColor = UiTheme.Surface;
+        Padding = new Padding(UiTheme.Space3, 22, UiTheme.Space3, UiTheme.Space2);
         Text = account.Profile.DisplayName;
 
         var table = new TableLayoutPanel
@@ -321,29 +331,29 @@ internal sealed class AccountFleetCard : GroupBox
             "인증 상태",
             FormatAuthenticationStatus(account),
             account.Status is AccountFleetStatus.AuthenticationRequired
-                ? Color.Firebrick
+                ? UiTheme.Danger
                 : account.Status is AccountFleetStatus.Connected && !IsStaleForDisplay(account)
-                    ? Color.ForestGreen
-                    : SystemColors.ControlText);
+                    ? UiTheme.Success
+                    : UiTheme.TextPrimary);
         AddRow(
             table,
             3,
             "데이터 상태",
             FormatDataStatus(account),
             IsStaleForDisplay(account)
-                ? Color.DarkGoldenrod
+                ? UiTheme.Warning
                 : account.Status is AccountFleetStatus.Connected
-                    ? Color.ForestGreen
-                    : SystemColors.ControlText);
+                    ? UiTheme.Success
+                    : UiTheme.TextPrimary);
 
         _fiveHourValueLabel = CreateValueLabel();
         _weeklyValueLabel = CreateValueLabel();
         _creditValueLabel = CreateValueLabel();
         if (_isStale)
         {
-            _fiveHourValueLabel.ForeColor = Color.DarkGoldenrod;
-            _weeklyValueLabel.ForeColor = Color.DarkGoldenrod;
-            _creditValueLabel.ForeColor = Color.DarkGoldenrod;
+            _fiveHourValueLabel.ForeColor = UiTheme.Warning;
+            _weeklyValueLabel.ForeColor = UiTheme.Warning;
+            _creditValueLabel.ForeColor = UiTheme.Warning;
         }
         AddValueRow(table, 4, "5시간 Codex 한도", _fiveHourValueLabel);
         AddValueRow(table, 5, "주간 한도", _weeklyValueLabel);
@@ -357,10 +367,12 @@ internal sealed class AccountFleetCard : GroupBox
             WrapContents = false
         };
         var removeButton = CreateButton("제거");
+        UiStyles.ApplyButton(removeButton, UiButtonStyle.Danger);
         removeButton.Click += (_, _) => RemoveRequested?.Invoke(
             this,
             new AccountFleetProfileEventArgs(account.Profile.ProfileId));
         var renameButton = CreateButton("이름 변경");
+        UiStyles.ApplyButton(renameButton, UiButtonStyle.Secondary);
         renameButton.Click += (_, _) =>
         {
             using var dialog = new AccountNameDialog(account.Profile.DisplayName);
@@ -374,11 +386,13 @@ internal sealed class AccountFleetCard : GroupBox
             }
         };
         var moveDownButton = CreateButton("아래로");
+        UiStyles.ApplyButton(moveDownButton, UiButtonStyle.Ghost);
         moveDownButton.Enabled = canMoveDown;
         moveDownButton.Click += (_, _) => MoveRequested?.Invoke(
             this,
             new AccountFleetMoveEventArgs(account.Profile.ProfileId, 1));
         var moveUpButton = CreateButton("위로");
+        UiStyles.ApplyButton(moveUpButton, UiButtonStyle.Ghost);
         moveUpButton.Enabled = canMoveUp;
         moveUpButton.Click += (_, _) => MoveRequested?.Invoke(
             this,
@@ -387,6 +401,7 @@ internal sealed class AccountFleetCard : GroupBox
             account.Status == AccountFleetStatus.AuthenticationRequired
                 ? "다시 로그인"
                 : "로그인");
+        UiStyles.ApplyButton(loginButton, UiButtonStyle.Primary);
         loginButton.Enabled = account.Status != AccountFleetStatus.CleanupPending;
         loginButton.Click += (_, _) => LoginRequested?.Invoke(
             this,
@@ -394,6 +409,7 @@ internal sealed class AccountFleetCard : GroupBox
         if (!string.IsNullOrWhiteSpace(account.StatusDetail))
         {
             var detailsButton = CreateButton("상세");
+            UiStyles.ApplyButton(detailsButton, UiButtonStyle.Ghost);
             detailsButton.AccessibleName = "계정 상태 상세 진단";
             detailsButton.AccessibleDescription = account.StatusDetail;
             detailsButton.Click += (_, _) =>
@@ -443,11 +459,13 @@ internal sealed class AccountFleetCard : GroupBox
         {
             AutoSize = true,
             Dock = DockStyle.Fill,
-            Padding = new Padding(0, 4, 8, 2),
+            Padding = new Padding(0, UiTheme.Space1, UiTheme.Space2, 2),
+            ForeColor = UiTheme.TextSecondary,
+            Font = UiTheme.SmallSemiboldFont,
             Text = title
         };
         var valueLabel = CreateValueLabel();
-        valueLabel.ForeColor = color ?? SystemColors.ControlText;
+        valueLabel.ForeColor = color ?? UiTheme.TextPrimary;
         valueLabel.Text = value;
         table.Controls.Add(titleLabel, 0, row);
         table.Controls.Add(valueLabel, 1, row);
@@ -463,7 +481,9 @@ internal sealed class AccountFleetCard : GroupBox
         {
             AutoSize = true,
             Dock = DockStyle.Fill,
-            Padding = new Padding(0, 4, 8, 2),
+            Padding = new Padding(0, UiTheme.Space1, UiTheme.Space2, 2),
+            ForeColor = UiTheme.TextSecondary,
+            Font = UiTheme.SmallSemiboldFont,
             Text = title
         };
         table.Controls.Add(titleLabel, 0, row);
@@ -474,7 +494,9 @@ internal sealed class AccountFleetCard : GroupBox
     {
         AutoEllipsis = true,
         Dock = DockStyle.Fill,
-        Padding = new Padding(0, 4, 0, 2)
+        Padding = new Padding(0, UiTheme.Space1, 0, 2),
+        ForeColor = UiTheme.TextPrimary,
+        Font = UiTheme.BodyFont
     };
 
     private static Button CreateButton(string text) => new()
@@ -662,7 +684,9 @@ internal sealed class AccountFleetStatusDetailDialog : Form
         {
             AutoSize = true,
             Dock = DockStyle.Top,
-            Padding = new Padding(8),
+            Padding = new Padding(UiTheme.Space2),
+            ForeColor = UiTheme.TextSecondary,
+            Font = UiTheme.SmallSemiboldFont,
             Text = "StatusDetail / 원시 진단 정보"
         };
         var detailTextBox = new TextBox
@@ -679,6 +703,7 @@ internal sealed class AccountFleetStatusDetailDialog : Form
             DialogResult = DialogResult.Cancel,
             Text = "닫기"
         };
+        UiStyles.ApplyButton(closeButton, UiButtonStyle.Secondary);
         var buttons = new FlowLayoutPanel
         {
             AutoSize = true,
@@ -690,6 +715,8 @@ internal sealed class AccountFleetStatusDetailDialog : Form
         Controls.Add(buttons);
         Controls.Add(detailLabel);
         CancelButton = closeButton;
+        UiStyles.ApplyForm(this);
+        BackColor = UiTheme.WorkspaceBackground;
     }
 }
 
@@ -713,6 +740,7 @@ internal sealed class AccountNameDialog : Form
             Text = initialName,
             MaxLength = 80
         };
+        UiStyles.ApplyInput(_textBox);
         var buttons = new FlowLayoutPanel
         {
             AutoSize = true,
@@ -725,12 +753,14 @@ internal sealed class AccountNameDialog : Form
             DialogResult = DialogResult.Cancel,
             Text = "취소"
         };
+        UiStyles.ApplyButton(cancel, UiButtonStyle.Ghost);
         var accept = new Button
         {
             AutoSize = true,
             DialogResult = DialogResult.OK,
             Text = "확인"
         };
+        UiStyles.ApplyButton(accept, UiButtonStyle.Primary);
         accept.Click += (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(_textBox.Text))
@@ -750,6 +780,8 @@ internal sealed class AccountNameDialog : Form
         Controls.Add(buttons);
         AcceptButton = accept;
         CancelButton = cancel;
+        UiStyles.ApplyForm(this);
+        BackColor = UiTheme.WorkspaceBackground;
     }
 
     public string DisplayName => _textBox.Text.Trim();

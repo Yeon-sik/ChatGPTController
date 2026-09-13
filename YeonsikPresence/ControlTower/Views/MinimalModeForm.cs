@@ -1,6 +1,7 @@
 using System.Globalization;
 using YeonsikPresence.ControlTower.Models;
 using YeonsikPresence.ControlTower.Services;
+using YeonsikPresence;
 
 namespace YeonsikPresence.ControlTower.Views;
 
@@ -29,14 +30,18 @@ public sealed class MinimalModeForm : Form
         MaximumSize = Size;
         AutoScaleMode = AutoScaleMode.Font;
         DoubleBuffered = true;
+        UiStyles.ApplyForm(this);
+        BackColor = UiTheme.WorkspaceBackground;
 
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             Padding = new Padding(12, 9, 12, 10),
+            BackColor = UiTheme.Surface,
             ColumnCount = 1,
             RowCount = 5
         };
+        UiStyles.ApplyCardSurface(root);
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -58,7 +63,8 @@ public sealed class MinimalModeForm : Form
             Text = "ChatGPT Work",
             AutoSize = true,
             Anchor = AnchorStyles.Left,
-            Font = new Font(Font, FontStyle.Bold),
+            Font = UiTheme.TitleFont,
+            ForeColor = UiTheme.TextPrimary,
             Padding = new Padding(0, 5, 0, 0)
         }, 0, 0);
 
@@ -68,6 +74,7 @@ public sealed class MinimalModeForm : Form
             AutoSize = true,
             Margin = new Padding(4, 0, 0, 0)
         };
+        UiStyles.ApplyButton(restoreButton, UiButtonStyle.Secondary);
         restoreButton.Click += (_, _) => RestoreRequested?.Invoke(this, EventArgs.Empty);
         header.Controls.Add(restoreButton, 1, 0);
 
@@ -77,6 +84,7 @@ public sealed class MinimalModeForm : Form
             AutoSize = true,
             Margin = new Padding(4, 0, 0, 0)
         };
+        UiStyles.ApplyButton(trayButton, UiButtonStyle.Ghost);
         trayButton.Click += (_, _) => HideToTrayRequested?.Invoke(this, EventArgs.Empty);
         header.Controls.Add(trayButton, 2, 0);
         root.Controls.Add(header, 0, 0);
@@ -86,7 +94,9 @@ public sealed class MinimalModeForm : Form
             Name = "activeTaskLabel",
             Text = "진행 —",
             AutoSize = true,
-            Margin = new Padding(0, 8, 0, 3)
+            Margin = new Padding(0, 8, 0, 3),
+            ForeColor = UiTheme.TextSecondary,
+            Font = UiTheme.SmallFont
         };
         root.Controls.Add(_activeTaskLabel, 0, 1);
 
@@ -95,7 +105,9 @@ public sealed class MinimalModeForm : Form
             Name = "remainingLimitLabel",
             Text = "CLI Codex 한도 —",
             AutoSize = true,
-            Margin = new Padding(0, 3, 0, 3)
+            Margin = new Padding(0, 3, 0, 3),
+            ForeColor = UiTheme.TextPrimary,
+            Font = UiTheme.BodySemiboldFont
         };
         root.Controls.Add(_remainingLimitLabel, 0, 2);
 
@@ -108,7 +120,8 @@ public sealed class MinimalModeForm : Form
             Maximum = 100,
             Value = 0,
             Style = ProgressBarStyle.Continuous,
-            Margin = new Padding(0, 2, 0, 5)
+            Margin = new Padding(0, 2, 0, 5),
+            ForeColor = UiTheme.Primary
         };
         root.Controls.Add(_remainingLimitProgressBar, 0, 3);
 
@@ -117,7 +130,9 @@ public sealed class MinimalModeForm : Form
             Name = "resetCountdownLabel",
             Text = "초기화 —",
             AutoSize = true,
-            Margin = new Padding(0, 3, 0, 0)
+            Margin = new Padding(0, 3, 0, 0),
+            ForeColor = UiTheme.TextSecondary,
+            Font = UiTheme.SmallFont
         };
         root.Controls.Add(_resetCountdownLabel, 0, 4);
 
