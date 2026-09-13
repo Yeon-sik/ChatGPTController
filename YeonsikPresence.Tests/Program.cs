@@ -3097,16 +3097,23 @@ var fleetCardRendered = await StaTest.RunAsync(() =>
         .OfType<Button>()
         .Select(button => button.Text)
         .ToArray();
+    var statusDetailsButton = Descendants(view)
+        .OfType<Button>()
+        .SingleOrDefault(button => button.Text == "상세");
     var groups = Descendants(view)
         .OfType<GroupBox>()
         .Select(group => group.Text)
         .ToArray();
     return labels.Contains("5시간 Codex 한도") &&
-           labels.Any(label => label.Contains("미개시 / 초기화 시각 미확정", StringComparison.Ordinal)) &&
+           labels.Any(label => label.Contains(
+               "초기화 예정 시각 미확정 · 현재 상태 미확인",
+               StringComparison.Ordinal)) &&
            buttons.Contains("+ 계정 추가") &&
            buttons.Contains("다시 로그인") &&
            buttons.Contains("이름 변경") &&
            buttons.Contains("제거") &&
+           !labels.Any(label => label.Contains("HTTP 401", StringComparison.Ordinal)) &&
+           statusDetailsButton?.AccessibleDescription == "HTTP 401" &&
            groups.Contains("Billing account");
 });
 Check(
@@ -3169,28 +3176,125 @@ var staleFleetCardRendered = await StaTest.RunAsync(() =>
         .ToArray();
     return labels.Any(label =>
                label.Contains(
-                   "모니터링 인증 만료 · 저장된 데이터 표시",
-                   StringComparison.Ordinal)) &&
+                    "로그아웃됨 · 다시 로그인 필요",
+                    StringComparison.Ordinal)) &&
            labels.Any(label =>
                label.Contains(
-                   "사용 35% · 잔여 65%",
-                   StringComparison.Ordinal)) &&
+                    "마지막 정상 조회 데이터 · 마지막 정상 확인",
+                    StringComparison.Ordinal)) &&
            labels.Any(label =>
                label.Contains(
-                   "마지막 확인 2개",
-                   StringComparison.Ordinal)) &&
+                    "마지막 확인 잔여 65%",
+                    StringComparison.Ordinal)) &&
            labels.All(label =>
                !label.Contains(
-                   "사용 가능 2개",
-                   StringComparison.Ordinal)) &&
+                    "사용 가능 2개",
+                    StringComparison.Ordinal)) &&
            labels.Any(label =>
                label.Contains(
-                   "초기화 시각 경과 · 현재 사용량 미확인",
-                   StringComparison.Ordinal));
+                    "초기화 예정 시각 경과 · 현재 상태 미확인",
+                    StringComparison.Ordinal));
 });
 Check(
     staleFleetCardRendered,
     "stale fleet card preserves quota values without inferring a reset");
+
+var staleFutureResetRendered = await StaTest.RunAsync(() =>
+{
+    using var view = new AccountFleetView();
+    var resetAt = DateTimeOffset.Now.AddHours(4).AddMinutes(1);
+    view.Render(new AccountFleetSnapshot
+    {
+        Accounts =
+        [
+            new QuotaAccountSnapshot
+            {
+                Profile = new CodexAccountProfile
+                {
+                    ProfileId = Guid.NewGuid(),
+                    DisplayName = "Future reset"
+                },
+                FiveHour = new QuotaWindowSnapshot
+                {
+                    Kind = QuotaWindowKind.FiveHour,
+                    RemainingPercent = 92,
+                    ResetsAt = resetAt,
+                    ResetTimingState = QuotaResetTimingState.Exact
+                },
+                Status = AccountFleetStatus.AuthenticationRequired,
+                LastSuccessfulQueryAt = DateTimeOffset.Now.AddMinutes(-5),
+                IsStale = true
+            }
+        ]
+    });
+    var labels = Descendants(view)
+        .OfType<Label>()
+        .Select(label => label.Text)
+        .ToArray();
+    var expectedReset = resetAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+    return labels.Any(label => label.Contains(
+               $"마지막 확인 잔여 92% · 초기화 예정 {expectedReset}",
+               StringComparison.Ordinal)) &&
+           labels.Any(label => label.Contains("시간", StringComparison.Ordinal) &&
+                              label.Contains("후", StringComparison.Ordinal)) &&
+           labels.All(label => !label.Contains("현재 상태 미확인", StringComparison.Ordinal));
+});
+Check(
+    staleFutureResetRendered,
+    "stale fleet card describes a future reset without estimating current usage");
+
+var staleRecoveryRendered = await StaTest.RunAsync(() =>
+{
+    using var view = new AccountFleetView();
+    var stale = new QuotaAccountSnapshot
+    {
+        Profile = new CodexAccountProfile
+        {
+            ProfileId = Guid.NewGuid(),
+            DisplayName = "Reauthenticated account"
+        },
+        FiveHour = new QuotaWindowSnapshot
+        {
+            Kind = QuotaWindowKind.FiveHour,
+            RemainingPercent = 92,
+            ResetsAt = DateTimeOffset.Now.AddHours(2),
+            ResetTimingState = QuotaResetTimingState.Exact
+        },
+        Status = AccountFleetStatus.AuthenticationRequired,
+        LastSuccessfulQueryAt = DateTimeOffset.Now.AddMinutes(-10),
+        IsStale = true
+    };
+    view.Render(new AccountFleetSnapshot { Accounts = [stale] });
+    view.Render(new AccountFleetSnapshot
+    {
+        Accounts =
+        [
+            stale with
+            {
+                Status = AccountFleetStatus.Connected,
+                IsStale = false,
+                FiveHour = stale.FiveHour with
+                {
+                    UsedPercent = 8,
+                    RemainingPercent = 92,
+                    ResetsAt = DateTimeOffset.Now.AddHours(2)
+                }
+            }
+        ]
+    });
+    var labels = Descendants(view)
+        .OfType<Label>()
+        .Select(label => label.Text)
+        .ToArray();
+    return labels.Any(label => label.Contains("정상 · 실시간", StringComparison.Ordinal)) &&
+           labels.Any(label => label.Contains("실시간 데이터", StringComparison.Ordinal)) &&
+           labels.Any(label => label.Contains("사용 8% · 잔여 92%", StringComparison.Ordinal)) &&
+           labels.All(label => !label.Contains("마지막 정상 조회 데이터", StringComparison.Ordinal)) &&
+           labels.All(label => !label.Contains("마지막 확인 잔여", StringComparison.Ordinal));
+});
+Check(
+    staleRecoveryRendered,
+    "successful reauthentication returns the card to live data wording");
 
 var liveFleetStatusRendered = await StaTest.RunAsync(() =>
 {

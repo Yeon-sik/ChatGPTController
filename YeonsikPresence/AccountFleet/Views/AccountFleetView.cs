@@ -287,9 +287,9 @@ internal sealed class AccountFleetCard : GroupBox
     {
         _fiveHour = account.FiveHour;
         _weekly = account.Weekly;
-        _isStale = account.IsStale;
+        _isStale = IsStaleForDisplay(account);
         AutoSize = false;
-        Height = 250;
+        Height = 292;
         Padding = new Padding(8, 18, 8, 8);
         Text = account.Profile.DisplayName;
 
@@ -297,16 +297,14 @@ internal sealed class AccountFleetCard : GroupBox
         {
             ColumnCount = 2,
             Dock = DockStyle.Fill,
-            RowCount = 6
+            RowCount = 7
         };
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (var row = 0; row < 5; row++)
+        for (var row = 0; row < 7; row++)
         {
-            table.RowStyles.Add(new RowStyle(SizeType.Percent, 17));
+            table.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 7f));
         }
-
-        table.RowStyles.Add(new RowStyle(SizeType.Percent, 15));
         AddRow(
             table,
             0,
@@ -320,22 +318,36 @@ internal sealed class AccountFleetCard : GroupBox
         AddRow(
             table,
             2,
-            "인증/조회 상태",
-            FormatStatus(account),
-            account.Status is AccountFleetStatus.Connected && !account.IsStale
-                ? Color.ForestGreen
-                : account.Status is AccountFleetStatus.AuthenticationRequired
-                    ? Color.Firebrick
-                    : account.IsStale
-                        ? Color.DarkGoldenrod
-                        : SystemColors.ControlText);
+            "인증 상태",
+            FormatAuthenticationStatus(account),
+            account.Status is AccountFleetStatus.AuthenticationRequired
+                ? Color.Firebrick
+                : account.Status is AccountFleetStatus.Connected && !IsStaleForDisplay(account)
+                    ? Color.ForestGreen
+                    : SystemColors.ControlText);
+        AddRow(
+            table,
+            3,
+            "데이터 상태",
+            FormatDataStatus(account),
+            IsStaleForDisplay(account)
+                ? Color.DarkGoldenrod
+                : account.Status is AccountFleetStatus.Connected
+                    ? Color.ForestGreen
+                    : SystemColors.ControlText);
 
         _fiveHourValueLabel = CreateValueLabel();
         _weeklyValueLabel = CreateValueLabel();
         _creditValueLabel = CreateValueLabel();
-        AddValueRow(table, 3, "5시간 Codex 한도", _fiveHourValueLabel);
-        AddValueRow(table, 4, "주간 한도", _weeklyValueLabel);
-        AddValueRow(table, 5, "Reset Credit", _creditValueLabel);
+        if (_isStale)
+        {
+            _fiveHourValueLabel.ForeColor = Color.DarkGoldenrod;
+            _weeklyValueLabel.ForeColor = Color.DarkGoldenrod;
+            _creditValueLabel.ForeColor = Color.DarkGoldenrod;
+        }
+        AddValueRow(table, 4, "5시간 Codex 한도", _fiveHourValueLabel);
+        AddValueRow(table, 5, "주간 한도", _weeklyValueLabel);
+        AddValueRow(table, 6, "Reset Credit", _creditValueLabel);
 
         var actions = new FlowLayoutPanel
         {
@@ -379,6 +391,20 @@ internal sealed class AccountFleetCard : GroupBox
         loginButton.Click += (_, _) => LoginRequested?.Invoke(
             this,
             new AccountFleetProfileEventArgs(account.Profile.ProfileId));
+        if (!string.IsNullOrWhiteSpace(account.StatusDetail))
+        {
+            var detailsButton = CreateButton("상세");
+            detailsButton.AccessibleName = "계정 상태 상세 진단";
+            detailsButton.AccessibleDescription = account.StatusDetail;
+            detailsButton.Click += (_, _) =>
+            {
+                using var dialog = new AccountFleetStatusDetailDialog(
+                    account.Profile.DisplayName,
+                    account.StatusDetail);
+                dialog.ShowDialog(FindForm());
+            };
+            actions.Controls.Add(detailsButton);
+        }
         actions.Controls.Add(removeButton);
         actions.Controls.Add(renameButton);
         actions.Controls.Add(moveDownButton);
@@ -390,7 +416,7 @@ internal sealed class AccountFleetCard : GroupBox
         RenderQuotaValues(now);
         _creditValueLabel.Text = FormatCredits(
             account.ResetCredits,
-            account.IsStale);
+            _isStale);
     }
 
     public event EventHandler<AccountFleetProfileEventArgs>? LoginRequested;
@@ -457,16 +483,15 @@ internal sealed class AccountFleetCard : GroupBox
         Text = text
     };
 
-    private static string FormatStatus(QuotaAccountSnapshot account)
+    private static string FormatAuthenticationStatus(QuotaAccountSnapshot account)
     {
-        var status = account.Status == AccountFleetStatus.Connected &&
-                     !account.IsStale
+        return account.Status == AccountFleetStatus.Connected && !account.IsStale
             ? "정상 · 실시간"
             : account.Status switch
         {
             AccountFleetStatus.Connected => "정상",
             AccountFleetStatus.PendingLogin => "로그인 대기",
-            AccountFleetStatus.AuthenticationRequired => "인증 만료 · 다시 로그인 필요",
+            AccountFleetStatus.AuthenticationRequired => "로그아웃됨 · 다시 로그인 필요",
             AccountFleetStatus.CleanupPending => "정리 보류 · 인증 정보 삭제 확인 필요",
             AccountFleetStatus.IdentityConflict => "identity 충돌 · 갱신 보류",
             AccountFleetStatus.IdentityUnavailable => "identity 정보 없음 · 등록 보류",
@@ -474,20 +499,29 @@ internal sealed class AccountFleetCard : GroupBox
             AccountFleetStatus.CliMissing => "Codex CLI 없음",
             _ => "조회 중"
         };
-        if (account.IsStale)
+    }
+
+    private static string FormatDataStatus(QuotaAccountSnapshot account)
+    {
+        if (IsStaleForDisplay(account))
         {
-            status = account.Status == AccountFleetStatus.AuthenticationRequired &&
-                     account.LastSuccessfulQueryAt is not null
-                ? "모니터링 인증 만료 · 저장된 데이터 표시"
-                : account.LastSuccessfulQueryAt is { } lastSuccessful
-                    ? $"마지막 정상 데이터 · {FormatDateTime(lastSuccessful)}"
-                    : $"{status} · 현재 데이터 미확인";
+            return account.LastSuccessfulQueryAt is { } lastSuccessful
+                ? $"마지막 정상 조회 데이터 · 마지막 정상 확인 {FormatDateTime(lastSuccessful)}"
+                : "현재 데이터 미확인";
         }
 
-        return string.IsNullOrWhiteSpace(account.StatusDetail)
-            ? status
-            : $"{status} · {account.StatusDetail}";
+        return account.Status == AccountFleetStatus.Connected
+            ? "실시간 데이터"
+            : "데이터 미확인";
     }
+
+    private static bool IsStaleForDisplay(QuotaAccountSnapshot account) =>
+        account.IsStale ||
+        (account.Status == AccountFleetStatus.AuthenticationRequired &&
+         (account.LastSuccessfulQueryAt is not null ||
+          account.FiveHour is not null ||
+          account.Weekly is not null ||
+          account.ResetCredits is not null));
 
     private static string FormatQuota(
         QuotaWindowSnapshot? quota,
@@ -497,6 +531,11 @@ internal sealed class AccountFleetCard : GroupBox
         if (quota is null)
         {
             return "정보 없음";
+        }
+
+        if (isStale)
+        {
+            return FormatStaleQuota(quota, now);
         }
 
         var usage = quota.UsedPercent is double used
@@ -511,11 +550,28 @@ internal sealed class AccountFleetCard : GroupBox
         var reset = quota.ResetTimingState == QuotaResetTimingState.NotStartedUnknown
             ? quota.ResetTimingNote ?? "미개시 / 초기화 시각 미확정"
             : quota.ResetsAt is { } resetsAt
-                ? isStale && resetsAt <= now
-                    ? $"초기화 {FormatDateTime(resetsAt)} · 초기화 시각 경과 · 현재 사용량 미확인"
-                    : $"초기화 {FormatDateTime(resetsAt)} · {FormatCountdown(resetsAt, now)}"
+                ? $"초기화 {FormatDateTime(resetsAt)} · {FormatCountdown(resetsAt, now)}"
                 : "초기화 시각 정보 없음";
         return $"{usage}{remainingText} · {reset}";
+    }
+
+    private static string FormatStaleQuota(
+        QuotaWindowSnapshot quota,
+        DateTimeOffset now)
+    {
+        var observed = quota.RemainingPercent is double remaining
+            ? $"마지막 확인 잔여 {FormatPercent(remaining)}"
+            : quota.UsedPercent is double used
+                ? $"마지막 확인 사용 {FormatPercent(used)}"
+                : "마지막 확인 사용률 정보 없음";
+        var reset = quota.ResetTimingState == QuotaResetTimingState.NotStartedUnknown
+            ? "초기화 예정 시각 미확정 · 현재 상태 미확인"
+            : quota.ResetsAt is not { } resetsAt
+                ? "초기화 예정 시각 정보 없음 · 현재 상태 미확인"
+                : resetsAt <= now
+                    ? "초기화 예정 시각 경과 · 현재 상태 미확인"
+                    : $"초기화 예정 {FormatResetDateTime(resetsAt)} · {FormatCountdown(resetsAt, now)}";
+        return $"{observed} · {reset}";
     }
 
     private static string FormatCredits(
@@ -583,6 +639,58 @@ internal sealed class AccountFleetCard : GroupBox
         value.ToLocalTime().ToString(
             "yyyy-MM-dd HH:mm:ss zzz",
             CultureInfo.CurrentCulture);
+
+    private static string FormatResetDateTime(DateTimeOffset value) =>
+        value.ToLocalTime().ToString(
+            "yyyy-MM-dd HH:mm",
+            CultureInfo.CurrentCulture);
+}
+
+internal sealed class AccountFleetStatusDetailDialog : Form
+{
+    public AccountFleetStatusDetailDialog(string accountName, string? statusDetail)
+    {
+        Text = $"{accountName} · 상태 상세";
+        StartPosition = FormStartPosition.CenterParent;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        ClientSize = new Size(520, 180);
+
+        var detailLabel = new Label
+        {
+            AutoSize = true,
+            Dock = DockStyle.Top,
+            Padding = new Padding(8),
+            Text = "StatusDetail / 원시 진단 정보"
+        };
+        var detailTextBox = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            Text = statusDetail ?? "상세 진단 정보가 없습니다."
+        };
+        var closeButton = new Button
+        {
+            AutoSize = true,
+            DialogResult = DialogResult.Cancel,
+            Text = "닫기"
+        };
+        var buttons = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            Dock = DockStyle.Bottom,
+            FlowDirection = FlowDirection.RightToLeft
+        };
+        buttons.Controls.Add(closeButton);
+        Controls.Add(detailTextBox);
+        Controls.Add(buttons);
+        Controls.Add(detailLabel);
+        CancelButton = closeButton;
+    }
 }
 
 internal sealed class AccountNameDialog : Form
