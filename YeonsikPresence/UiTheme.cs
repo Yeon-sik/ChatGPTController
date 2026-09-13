@@ -24,6 +24,18 @@ public enum UiSemanticAccent
     Completed
 }
 
+public enum UiSemanticTextRole
+{
+    Unchanged,
+    Primary,
+    Secondary,
+    Muted,
+    Success,
+    Warning,
+    Danger,
+    Info
+}
+
 public enum UiInteractionState
 {
     Normal,

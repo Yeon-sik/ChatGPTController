@@ -1715,7 +1715,7 @@ public sealed class ControlTowerView : UserControl
 		this.usageNearestExpiryValueLabel.Margin = new System.Windows.Forms.Padding(0, 2, 24, 0);
 		this.usageNearestExpiryValueLabel.Text = "정보 없음";
 		this.usageCreditNoteLabel.AutoSize = true;
-		this.usageCreditNoteLabel.ForeColor = UiTheme.TextMuted;
+		UiStyles.ApplyLabel(this.usageCreditNoteLabel, UiSemanticTextRole.Muted);
 		this.usageCreditNoteLabel.Location = new System.Drawing.Point(470, 10);
 		this.usageCreditNoteLabel.Margin = new System.Windows.Forms.Padding(0, 2, 0, 0);
 		this.usageCreditNoteLabel.Text = "";
@@ -1745,7 +1745,7 @@ public sealed class ControlTowerView : UserControl
 		this.rateLimitsDataGridView.Size = new System.Drawing.Size(1136, 17);
 		this.rateLimitsDataGridView.TabIndex = 0;
 		this.rateLimitHintLabel.Dock = System.Windows.Forms.DockStyle.Fill;
-		this.rateLimitHintLabel.ForeColor = UiTheme.TextMuted;
+		UiStyles.ApplyLabel(this.rateLimitHintLabel, UiSemanticTextRole.Muted);
 		this.rateLimitHintLabel.Location = new System.Drawing.Point(0, 91);
 		this.rateLimitHintLabel.Margin = new System.Windows.Forms.Padding(0);
 		this.rateLimitHintLabel.Name = "rateLimitHintLabel";
@@ -1876,7 +1876,7 @@ public sealed class ControlTowerView : UserControl
 		this.diagnosticsFooterLayout.Size = new System.Drawing.Size(1152, 64);
 		this.diagnosticsFooterLayout.TabIndex = 2;
 		this.diagnosticsNoticeLabel.Dock = System.Windows.Forms.DockStyle.Fill;
-		this.diagnosticsNoticeLabel.ForeColor = UiTheme.TextMuted;
+		UiStyles.ApplyLabel(this.diagnosticsNoticeLabel, UiSemanticTextRole.Muted);
 		this.diagnosticsNoticeLabel.Location = new System.Drawing.Point(0, 0);
 		this.diagnosticsNoticeLabel.Margin = new System.Windows.Forms.Padding(0, 0, 16, 0);
 		this.diagnosticsNoticeLabel.Name = "diagnosticsNoticeLabel";
@@ -1976,7 +1976,7 @@ public sealed class ControlTowerView : UserControl
 		label.AutoSize = true;
 		label.Dock = DockStyle.Fill;
 		label.Font = UiTheme.SmallSemiboldFont;
-		label.ForeColor = UiTheme.TextSecondary;
+		UiStyles.ApplyLabel(label, UiSemanticTextRole.Secondary);
 		label.Text = text;
 		label.TextAlign = ContentAlignment.MiddleLeft;
 	}
@@ -1987,7 +1987,7 @@ public sealed class ControlTowerView : UserControl
 		label.Dock = DockStyle.Fill;
 		label.Text = "정보 없음";
 		label.TextAlign = ContentAlignment.MiddleLeft;
-		label.ForeColor = UiTheme.TextPrimary;
+		UiStyles.ApplyLabel(label, UiSemanticTextRole.Primary);
 		label.Font = UiTheme.BodyFont;
 	}
 

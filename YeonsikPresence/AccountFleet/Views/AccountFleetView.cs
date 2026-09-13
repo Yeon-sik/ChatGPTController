@@ -113,20 +113,20 @@ public sealed class AccountFleetView : UserControl
             AutoEllipsis = true,
             Dock = DockStyle.Fill,
             Padding = new Padding(UiTheme.Space1, UiTheme.Space2, UiTheme.Space1, UiTheme.Space1),
-            ForeColor = UiTheme.TextSecondary,
             Font = UiTheme.SmallSemiboldFont,
             Text = "계정 0개 · 조회 대기"
         };
+        UiStyles.ApplyLabel(_summaryLabel, UiSemanticTextRole.Secondary);
         _noticeLabel = new Label
         {
             AutoEllipsis = true,
             Dock = DockStyle.Fill,
-            ForeColor = UiTheme.Warning,
             BackColor = UiTheme.WarningSurface,
             Padding = new Padding(UiTheme.Space1, UiTheme.Space2, UiTheme.Space1, UiTheme.Space1),
             Font = UiTheme.SmallFont,
             Visible = false
         };
+        UiStyles.ApplyLabel(_noticeLabel, UiSemanticTextRole.Warning, useSemanticSurface: true);
 
         var summaryPanel = new TableLayoutPanel
         {
@@ -361,29 +361,29 @@ internal sealed class AccountFleetCard : UiCardGroupBox
             "인증 상태",
             FormatAuthenticationStatus(account),
             account.Status is AccountFleetStatus.AuthenticationRequired
-                ? UiTheme.Danger
+                ? UiSemanticTextRole.Danger
                 : account.Status is AccountFleetStatus.Connected && !IsStaleForDisplay(account)
-                    ? UiTheme.Success
-                    : UiTheme.TextPrimary);
+                    ? UiSemanticTextRole.Success
+                    : UiSemanticTextRole.Primary);
         AddRow(
             table,
             3,
             "데이터 상태",
             FormatDataStatus(account),
             IsStaleForDisplay(account)
-                ? UiTheme.Warning
+                ? UiSemanticTextRole.Warning
                 : account.Status is AccountFleetStatus.Connected
-                    ? UiTheme.Success
-                    : UiTheme.TextPrimary);
+                    ? UiSemanticTextRole.Success
+                    : UiSemanticTextRole.Primary);
 
         _fiveHourValueLabel = CreateValueLabel();
         _weeklyValueLabel = CreateValueLabel();
         _creditValueLabel = CreateValueLabel();
         if (_isStale)
         {
-            _fiveHourValueLabel.ForeColor = UiTheme.Warning;
-            _weeklyValueLabel.ForeColor = UiTheme.Warning;
-            _creditValueLabel.ForeColor = UiTheme.Warning;
+            UiStyles.ApplyLabel(_fiveHourValueLabel, UiSemanticTextRole.Warning);
+            UiStyles.ApplyLabel(_weeklyValueLabel, UiSemanticTextRole.Warning);
+            UiStyles.ApplyLabel(_creditValueLabel, UiSemanticTextRole.Warning);
         }
         AddValueRow(table, 4, "5시간 Codex 한도", _fiveHourValueLabel);
         AddValueRow(table, 5, "주간 한도", _weeklyValueLabel);
@@ -483,19 +483,19 @@ internal sealed class AccountFleetCard : UiCardGroupBox
         int row,
         string title,
         string value,
-        Color? color = null)
+        UiSemanticTextRole role = UiSemanticTextRole.Primary)
     {
         var titleLabel = new Label
         {
             AutoSize = true,
             Dock = DockStyle.Fill,
             Padding = new Padding(0, UiTheme.Space1, UiTheme.Space2, 2),
-            ForeColor = UiTheme.TextSecondary,
             Font = UiTheme.SmallSemiboldFont,
             Text = title
         };
+        UiStyles.ApplyLabel(titleLabel, UiSemanticTextRole.Secondary);
         var valueLabel = CreateValueLabel();
-        valueLabel.ForeColor = color ?? UiTheme.TextPrimary;
+        UiStyles.ApplyLabel(valueLabel, role);
         valueLabel.Text = value;
         table.Controls.Add(titleLabel, 0, row);
         table.Controls.Add(valueLabel, 1, row);
@@ -512,10 +512,10 @@ internal sealed class AccountFleetCard : UiCardGroupBox
             AutoSize = true,
             Dock = DockStyle.Fill,
             Padding = new Padding(0, UiTheme.Space1, UiTheme.Space2, 2),
-            ForeColor = UiTheme.TextSecondary,
             Font = UiTheme.SmallSemiboldFont,
             Text = title
         };
+        UiStyles.ApplyLabel(titleLabel, UiSemanticTextRole.Secondary);
         table.Controls.Add(titleLabel, 0, row);
         table.Controls.Add(valueLabel, 1, row);
     }
@@ -525,7 +525,6 @@ internal sealed class AccountFleetCard : UiCardGroupBox
         AutoEllipsis = true,
         Dock = DockStyle.Fill,
         Padding = new Padding(0, UiTheme.Space1, 0, 2),
-        ForeColor = UiTheme.TextPrimary,
         Font = UiTheme.BodyFont
     };
 
@@ -715,10 +714,10 @@ internal sealed class AccountFleetStatusDetailDialog : Form
             AutoSize = true,
             Dock = DockStyle.Top,
             Padding = new Padding(UiTheme.Space2),
-            ForeColor = UiTheme.TextSecondary,
             Font = UiTheme.SmallSemiboldFont,
             Text = "StatusDetail / 원시 진단 정보"
         };
+        UiStyles.ApplyLabel(detailLabel, UiSemanticTextRole.Secondary);
         var detailTextBox = new TextBox
         {
             Dock = DockStyle.Fill,

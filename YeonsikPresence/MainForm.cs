@@ -177,11 +177,13 @@ public partial class MainForm : Form
         }
 
         statusValueLabel.Text = PresenceStatusText.ToDisplay(status);
-        statusValueLabel.ForeColor = status is PresenceStatus.PresenceActive
-            ? UiTheme.Success
-            : status is PresenceStatus.InvalidSettings or PresenceStatus.ConnectionFailed
-                ? UiTheme.Danger
-                : UiTheme.TextPrimary;
+        UiStyles.ApplyLabel(
+            statusValueLabel,
+            status is PresenceStatus.PresenceActive
+                ? UiSemanticTextRole.Success
+                : status is PresenceStatus.InvalidSettings or PresenceStatus.ConnectionFailed
+                    ? UiSemanticTextRole.Danger
+                    : UiSemanticTextRole.Primary);
     }
 
     private void MainForm_ThemeChanged(object? sender, EventArgs e)

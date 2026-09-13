@@ -35,13 +35,23 @@ public static class UiStyles
         public int HoveredIndex { get; set; } = -1;
     }
 
+    private sealed class LabelState
+    {
+        public UiSemanticTextRole Role { get; set; } = UiSemanticTextRole.Primary;
+        public bool UseSemanticSurface { get; set; }
+    }
+
     private static readonly ConditionalWeakTable<Button, ButtonState> ButtonStates = new();
     private static readonly ConditionalWeakTable<TextBox, InputState> InputStates = new();
     private static readonly ConditionalWeakTable<TabControl, TabState> TabStates = new();
+    private static readonly ConditionalWeakTable<Label, LabelState> LabelStates = new();
+    private static readonly ConditionalWeakTable<ContextMenuStrip, object> ContextMenuStates = new();
     private static readonly ConditionalWeakTable<Control, object> CardStates = new();
     private static readonly ConditionalWeakTable<Control, object> ThemeRootStates = new();
     private static readonly List<WeakReference<Control>> ThemeRoots = [];
+    private static readonly List<WeakReference<ContextMenuStrip>> ContextMenus = [];
     private static readonly object ThemeRootGate = new();
+    private static readonly object ContextMenuGate = new();
 
     private const int DwmwaUseImmersiveDarkMode = 20;
 
@@ -89,6 +99,51 @@ public static class UiStyles
         });
         control.BackColor = UiTheme.Surface;
         control.ForeColor = UiTheme.TextPrimary;
+    }
+
+    public static void ApplyLabel(
+        Label label,
+        UiSemanticTextRole role = UiSemanticTextRole.Unchanged,
+        bool useSemanticSurface = false)
+    {
+        var state = LabelStates.GetValue(label, static _ => new LabelState());
+        if (role != UiSemanticTextRole.Unchanged)
+        {
+            state.Role = role;
+        }
+
+        label.ForeColor = ResolveTextColor(state.Role);
+        if (useSemanticSurface)
+        {
+            state.UseSemanticSurface = true;
+        }
+
+        if (state.UseSemanticSurface)
+        {
+            label.BackColor = ResolveSemanticSurface(state.Role);
+        }
+    }
+
+    public static void ApplyContextMenu(ContextMenuStrip menu)
+    {
+        ArgumentNullException.ThrowIfNull(menu);
+        if (!ContextMenuStates.TryGetValue(menu, out _))
+        {
+            ContextMenuStates.Add(menu, new object());
+            lock (ContextMenuGate)
+            {
+                ContextMenus.Add(new WeakReference<ContextMenuStrip>(menu));
+            }
+        }
+
+        menu.Renderer = new ToolStripProfessionalRenderer(new UiProfessionalColorTable());
+        menu.BackColor = UiTheme.Surface;
+        menu.ForeColor = UiTheme.TextPrimary;
+        menu.ShowImageMargin = false;
+        foreach (ToolStripItem item in menu.Items)
+        {
+            ApplyToolStripItem(item);
+        }
     }
 
     public static void ApplyControlTree(Control root, bool parentIsCard = false)
@@ -257,8 +312,10 @@ public static class UiStyles
 
     private static void ApplyControl(Control control, bool isCardSurface)
     {
-        control.Font = UiTheme.BodyFont;
-        control.ForeColor = UiTheme.TextPrimary;
+        if (control is not Label)
+        {
+            control.Font = UiTheme.BodyFont;
+        }
 
         if (CardStates.TryGetValue(control, out _))
         {
@@ -294,6 +351,9 @@ public static class UiStyles
             case ComboBox comboBox:
                 ApplyComboBox(comboBox);
                 break;
+            case UiProgressBar progressBar:
+                ApplyProgressBar(progressBar);
+                break;
             case CheckBox checkBox:
                 checkBox.ForeColor = UiTheme.TextPrimary;
                 break;
@@ -308,7 +368,14 @@ public static class UiStyles
                 }
                 break;
             case Label label:
-                label.ForeColor = UiTheme.TextPrimary;
+                if (LabelStates.TryGetValue(label, out var labelState))
+                {
+                    ApplyLabel(label, labelState.Role);
+                }
+                else
+                {
+                    ApplyLabel(label, UiSemanticTextRole.Primary);
+                }
                 break;
             case Panel or TableLayoutPanel or FlowLayoutPanel:
                 if (!CardStates.TryGetValue(control, out _))
@@ -318,7 +385,50 @@ public static class UiStyles
                         : UiTheme.WorkspaceBackground;
                 }
                 break;
+            default:
+                control.ForeColor = UiTheme.TextPrimary;
+                break;
         }
+    }
+
+    private static Color ResolveTextColor(UiSemanticTextRole role) => role switch
+    {
+        UiSemanticTextRole.Secondary => UiTheme.TextSecondary,
+        UiSemanticTextRole.Muted => UiTheme.TextMuted,
+        UiSemanticTextRole.Success => UiTheme.Success,
+        UiSemanticTextRole.Warning => UiTheme.Warning,
+        UiSemanticTextRole.Danger => UiTheme.Danger,
+        UiSemanticTextRole.Info => UiTheme.Info,
+        _ => UiTheme.TextPrimary
+    };
+
+    private static Color ResolveSemanticSurface(UiSemanticTextRole role) => role switch
+    {
+        UiSemanticTextRole.Success => UiTheme.SuccessSurface,
+        UiSemanticTextRole.Warning => UiTheme.WarningSurface,
+        UiSemanticTextRole.Danger => UiTheme.DangerSurface,
+        UiSemanticTextRole.Info => UiTheme.InfoSurface,
+        _ => UiTheme.SurfaceSubtle
+    };
+
+    private static void ApplyToolStripItem(ToolStripItem item)
+    {
+        item.ForeColor = UiTheme.TextPrimary;
+        item.BackColor = UiTheme.Surface;
+        if (item is ToolStripDropDownItem dropDownItem)
+        {
+            foreach (ToolStripItem child in dropDownItem.DropDownItems)
+            {
+                ApplyToolStripItem(child);
+            }
+        }
+    }
+
+    public static void ApplyProgressBar(UiProgressBar progressBar)
+    {
+        progressBar.BackColor = UiTheme.SurfaceSubtle;
+        progressBar.ForeColor = UiTheme.Primary;
+        progressBar.Invalidate();
     }
 
     private static void ApplyButtonVisual(Button button, ButtonState state)
@@ -470,6 +580,34 @@ public static class UiStyles
 
     private static void UiTheme_ThemeChanged(object? sender, EventArgs e)
     {
+        List<WeakReference<ContextMenuStrip>> menus;
+        lock (ContextMenuGate)
+        {
+            menus = ContextMenus.ToList();
+        }
+
+        foreach (var weakMenu in menus)
+        {
+            if (weakMenu.TryGetTarget(out var menu) && !menu.IsDisposed)
+            {
+                try
+                {
+                    if (menu.InvokeRequired && menu.IsHandleCreated)
+                    {
+                        menu.BeginInvoke(() => ApplyContextMenu(menu));
+                    }
+                    else
+                    {
+                        ApplyContextMenu(menu);
+                    }
+                }
+                catch (InvalidOperationException)
+                {
+                    // A tray menu may be disposed while the system theme changes.
+                }
+            }
+        }
+
         List<WeakReference<Control>> roots;
         lock (ThemeRootGate)
         {
@@ -535,6 +673,21 @@ public static class UiStyles
         int valueSize);
 }
 
+internal sealed class UiProfessionalColorTable : ProfessionalColorTable
+{
+    public override Color MenuBorder => UiTheme.BorderStrong;
+    public override Color MenuItemBorder => UiTheme.BorderStrong;
+    public override Color MenuItemSelected => UiTheme.SelectionSurface;
+    public override Color MenuItemSelectedGradientBegin => UiTheme.SelectionSurface;
+    public override Color MenuItemSelectedGradientEnd => UiTheme.SelectionSurface;
+    public override Color ToolStripDropDownBackground => UiTheme.Surface;
+    public override Color ImageMarginGradientBegin => UiTheme.Surface;
+    public override Color ImageMarginGradientMiddle => UiTheme.Surface;
+    public override Color ImageMarginGradientEnd => UiTheme.Surface;
+    public override Color SeparatorDark => UiTheme.Border;
+    public override Color SeparatorLight => UiTheme.Surface;
+}
+
 public sealed class UiTabControl : TabControl
 {
     private const int WmEraseBackground = 0x0014;
@@ -550,6 +703,60 @@ public sealed class UiTabControl : TabControl
         }
 
         base.WndProc(ref message);
+    }
+}
+
+public sealed class UiProgressBar : ProgressBar
+{
+    private const int WmPaint = 0x000F;
+
+    public UiProgressBar()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Style = ProgressBarStyle.Continuous;
+        Height = 16;
+        TabStop = false;
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        base.WndProc(ref message);
+        if (message.Msg == WmPaint && IsHandleCreated)
+        {
+            using var graphics = Graphics.FromHwnd(Handle);
+            DrawProgressBar(graphics);
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        DrawProgressBar(e.Graphics);
+    }
+
+    private void DrawProgressBar(Graphics graphics)
+    {
+        var bounds = new Rectangle(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
+        using var trackBrush = new SolidBrush(Enabled ? UiTheme.SurfaceSubtle : UiTheme.DisabledSurface);
+        using var borderPen = new Pen(UiTheme.Border);
+        using var trackPath = UiTheme.CreateRoundedRectangle(bounds, 3);
+        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        graphics.FillPath(trackBrush, trackPath);
+        graphics.DrawPath(borderPen, trackPath);
+
+        var range = Maximum - Minimum;
+        if (!Enabled || range <= 0 || Value <= Minimum)
+        {
+            return;
+        }
+
+        var width = Math.Max(1, (int)Math.Round((bounds.Width - 2) *
+            ((Value - Minimum) / (double)range)));
+        var fillBounds = new Rectangle(bounds.Left + 1, bounds.Top + 1,
+            Math.Min(width, bounds.Width - 2), Math.Max(1, bounds.Height - 2));
+        using var fillBrush = new SolidBrush(ForeColor);
+        using var fillPath = UiTheme.CreateRoundedRectangle(fillBounds, 2);
+        graphics.FillPath(fillBrush, fillPath);
     }
 }
 

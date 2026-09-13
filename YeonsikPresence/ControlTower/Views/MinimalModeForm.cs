@@ -9,7 +9,7 @@ public sealed class MinimalModeForm : Form
 {
     private readonly Label _activeTaskLabel;
     private readonly Label _remainingLimitLabel;
-    private readonly ProgressBar _remainingLimitProgressBar;
+    private readonly UiProgressBar _remainingLimitProgressBar;
     private readonly Label _resetCountdownLabel;
     private readonly System.Windows.Forms.Timer _countdownTimer;
     private DateTimeOffset? _resetsAt;
@@ -64,9 +64,9 @@ public sealed class MinimalModeForm : Form
             AutoSize = true,
             Anchor = AnchorStyles.Left,
             Font = UiTheme.TitleFont,
-            ForeColor = UiTheme.TextPrimary,
             Padding = new Padding(0, 5, 0, 0)
         }, 0, 0);
+        UiStyles.ApplyLabel((Label)header.GetControlFromPosition(0, 0)!, UiSemanticTextRole.Primary);
 
         var restoreButton = new Button
         {
@@ -95,9 +95,9 @@ public sealed class MinimalModeForm : Form
             Text = "진행 —",
             AutoSize = true,
             Margin = new Padding(0, 8, 0, 3),
-            ForeColor = UiTheme.TextSecondary,
             Font = UiTheme.SmallFont
         };
+        UiStyles.ApplyLabel(_activeTaskLabel, UiSemanticTextRole.Secondary);
         root.Controls.Add(_activeTaskLabel, 0, 1);
 
         _remainingLimitLabel = new Label
@@ -106,12 +106,12 @@ public sealed class MinimalModeForm : Form
             Text = "CLI Codex 한도 —",
             AutoSize = true,
             Margin = new Padding(0, 3, 0, 3),
-            ForeColor = UiTheme.TextPrimary,
             Font = UiTheme.BodySemiboldFont
         };
+        UiStyles.ApplyLabel(_remainingLimitLabel, UiSemanticTextRole.Primary);
         root.Controls.Add(_remainingLimitLabel, 0, 2);
 
-        _remainingLimitProgressBar = new ProgressBar
+        _remainingLimitProgressBar = new UiProgressBar
         {
             Name = "remainingLimitProgressBar",
             Dock = DockStyle.Top,
@@ -119,10 +119,9 @@ public sealed class MinimalModeForm : Form
             Minimum = 0,
             Maximum = 100,
             Value = 0,
-            Style = ProgressBarStyle.Continuous,
             Margin = new Padding(0, 2, 0, 5),
-            ForeColor = UiTheme.Primary
         };
+        UiStyles.ApplyProgressBar(_remainingLimitProgressBar);
         root.Controls.Add(_remainingLimitProgressBar, 0, 3);
 
         _resetCountdownLabel = new Label
@@ -131,9 +130,9 @@ public sealed class MinimalModeForm : Form
             Text = "초기화 —",
             AutoSize = true,
             Margin = new Padding(0, 3, 0, 0),
-            ForeColor = UiTheme.TextSecondary,
             Font = UiTheme.SmallFont
         };
+        UiStyles.ApplyLabel(_resetCountdownLabel, UiSemanticTextRole.Secondary);
         root.Controls.Add(_resetCountdownLabel, 0, 4);
 
         Controls.Add(root);

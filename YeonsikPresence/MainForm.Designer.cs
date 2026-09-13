@@ -109,6 +109,7 @@ partial class MainForm
         menu.Items.Add("Settings", null, SettingsButton_Click);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, ExitMenuItem_Click);
+        UiStyles.ApplyContextMenu(menu);
 
         notifyIcon = new NotifyIcon(components)
         {
@@ -145,9 +146,9 @@ partial class MainForm
             AutoSize = true,
             Anchor = AnchorStyles.Left,
             Padding = new Padding(0, UiTheme.Space1, UiTheme.Space2, UiTheme.Space1),
-            ForeColor = UiTheme.TextSecondary,
             Font = UiTheme.SmallSemiboldFont
         };
+        UiStyles.ApplyLabel(label, UiSemanticTextRole.Secondary);
         value = new Label
         {
             Text = "—",
@@ -156,9 +157,9 @@ partial class MainForm
             AutoEllipsis = true,
             MaximumSize = new Size(290, 0),
             Padding = new Padding(0, UiTheme.Space1, 0, UiTheme.Space1),
-            ForeColor = UiTheme.TextPrimary,
             Font = UiTheme.BodyFont
         };
+        UiStyles.ApplyLabel(value, UiSemanticTextRole.Primary);
 
         table.Controls.Add(label, 0, row);
         table.Controls.Add(value, 1, row);
