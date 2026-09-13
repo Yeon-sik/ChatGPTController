@@ -52,6 +52,7 @@ public sealed class AccountFleetView : UserControl
     private readonly Button _independentAccountButton;
     private readonly Timer _countdownTimer;
     private readonly List<AccountFleetCard> _cards = [];
+    private AccountFleetSnapshot? _lastSnapshot;
 
     public AccountFleetView()
     {
@@ -162,6 +163,9 @@ public sealed class AccountFleetView : UserControl
                 card.UpdateCountdown(DateTimeOffset.Now);
             }
         };
+
+        UiStyles.RegisterThemeRoot(this);
+        UiTheme.ThemeChanged += UiTheme_ThemeChanged;
     }
 
     public event EventHandler? AddAccountRequested;
@@ -185,6 +189,7 @@ public sealed class AccountFleetView : UserControl
             return;
         }
 
+        _lastSnapshot = snapshot;
         _summaryLabel.Text = FormatSummary(snapshot);
         _noticeLabel.Text = snapshot.Notice ?? string.Empty;
         _noticeLabel.Visible = !string.IsNullOrWhiteSpace(snapshot.Notice);
@@ -262,10 +267,35 @@ public sealed class AccountFleetView : UserControl
             "yyyy-MM-dd HH:mm:ss zzz",
             CultureInfo.CurrentCulture);
 
+    private void UiTheme_ThemeChanged(object? sender, EventArgs e)
+    {
+        if (IsDisposed || Disposing)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            if (IsHandleCreated)
+            {
+                BeginInvoke(() => UiTheme_ThemeChanged(sender, e));
+            }
+
+            return;
+        }
+
+        UiStyles.ApplyControlTree(this);
+        if (_lastSnapshot is not null)
+        {
+            Render(_lastSnapshot);
+        }
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            UiTheme.ThemeChanged -= UiTheme_ThemeChanged;
             _countdownTimer.Dispose();
             foreach (var card in _cards)
             {

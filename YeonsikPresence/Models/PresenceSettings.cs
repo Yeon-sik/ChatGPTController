@@ -15,6 +15,7 @@ public sealed class PresenceSettings
     public string Button2Label { get; set; } = string.Empty;
     public string Button2Url { get; set; } = string.Empty;
     public bool StartWithWindows { get; set; }
+    public ThemeMode ThemeMode { get; set; } = ThemeMode.Light;
 
     public PresenceSettings Clone() => (PresenceSettings)MemberwiseClone();
 }

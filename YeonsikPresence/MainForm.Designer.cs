@@ -24,7 +24,7 @@ partial class MainForm
     {
         components = new System.ComponentModel.Container();
 
-        mainTabs = new TabControl
+        mainTabs = new UiTabControl
         {
             Dock = DockStyle.Fill,
             Margin = Padding.Empty,

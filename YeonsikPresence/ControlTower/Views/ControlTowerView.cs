@@ -265,6 +265,8 @@ public sealed class ControlTowerView : UserControl
 		InitializeDailyUsageGrid();
 		InitializeRateLimitGrid();
 		UiStyles.ApplyControlTree(this);
+		UiStyles.RegisterThemeRoot(this);
+		UiTheme.ThemeChanged += UiTheme_ThemeChanged;
 		UiStyles.ApplyButton(refreshButton!, UiButtonStyle.Secondary);
 		UiStyles.ApplyButton(openLogFolderButton!, UiButtonStyle.Ghost);
 		UpdateTaskStatusFilterButtonStyles();
@@ -593,30 +595,47 @@ public sealed class ControlTowerView : UserControl
 			string text = key;
 			Button button = value;
 			bool isSelected = string.Equals(text, _selectedTaskStatusFilterKey, StringComparison.Ordinal);
-			UiStyles.ApplyButton(button, isSelected ? UiButtonStyle.Primary : UiButtonStyle.Ghost);
-			if (isSelected)
-			{
-				var accent = GetTaskStatusAccent(text);
-				button.BackColor = accent;
-				button.ForeColor = Color.White;
-				button.FlatAppearance.BorderColor = accent;
-				button.FlatAppearance.BorderSize = 2;
-			}
+			UiStyles.ApplyButton(
+				button,
+				isSelected ? UiButtonStyle.Primary : UiButtonStyle.Ghost,
+				isSelected ? GetTaskStatusAccent(text) : UiSemanticAccent.None);
 		}
 	}
 
-	private static Color GetTaskStatusAccent(string key)
+	private static UiSemanticAccent GetTaskStatusAccent(string key)
 	{
 		return key switch
 		{
-			"running" => UiTheme.Info,
-			"input" => UiTheme.Warning,
-			"approval" => UiTheme.Warning,
-			"completed" => UiTheme.CompletedFilterAccent,
-			"failed" => UiTheme.Danger,
-			"unknown" => UiTheme.TextMuted,
-			_ => UiTheme.Primary,
+			"running" => UiSemanticAccent.Info,
+			"input" => UiSemanticAccent.Warning,
+			"approval" => UiSemanticAccent.Warning,
+			"completed" => UiSemanticAccent.Completed,
+			"failed" => UiSemanticAccent.Danger,
+			"unknown" => UiSemanticAccent.Muted,
+			_ => UiSemanticAccent.Primary,
 		};
+	}
+
+	private void UiTheme_ThemeChanged(object? sender, EventArgs e)
+	{
+		if (IsDisposed || Disposing)
+		{
+			return;
+		}
+
+		if (InvokeRequired)
+		{
+			if (IsHandleCreated)
+			{
+				BeginInvoke(() => UiTheme_ThemeChanged(sender, e));
+			}
+
+			return;
+		}
+
+		UiStyles.ApplyControlTree(this);
+		UpdateTaskStatusFilterButtonStyles();
+		Render(_currentSnapshot);
 	}
 
 	private void RefreshButton_Click(object? sender, EventArgs e)
@@ -1191,6 +1210,7 @@ public sealed class ControlTowerView : UserControl
 	{
 		if (disposing && components != null)
 		{
+			UiTheme.ThemeChanged -= UiTheme_ThemeChanged;
 			components.Dispose();
 		}
 		base.Dispose(disposing);
@@ -1231,7 +1251,7 @@ public sealed class ControlTowerView : UserControl
 		this.resetCreditCountValueLabel = new System.Windows.Forms.Label();
 		this.nearestCreditExpiryTitleLabel = new System.Windows.Forms.Label();
 		this.nearestCreditExpiryValueLabel = new System.Windows.Forms.Label();
-		this.mainTabControl = new System.Windows.Forms.TabControl();
+		this.mainTabControl = new UiTabControl();
 		this.tasksTabPage = new System.Windows.Forms.TabPage();
 		this.usageTabPage = new System.Windows.Forms.TabPage();
 		this.diagnosticsTabPage = new System.Windows.Forms.TabPage();

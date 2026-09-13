@@ -69,6 +69,7 @@ public partial class MainForm : Form
         _minimalModeForm.RestoreRequested += (_, _) => ShowWindow();
         _minimalModeForm.HideToTrayRequested += (_, _) => HideToTray();
 
+        UiTheme.ThemeChanged += MainForm_ThemeChanged;
         Load += OnLoaded;
     }
 
@@ -84,6 +85,7 @@ public partial class MainForm : Form
             return;
         }
 
+        UiTheme.Apply(_settings!.ThemeMode);
         TryApplyStartupSetting(_settings!.StartWithWindows, showWarning: false);
         RefreshSummary();
         ApplyCurrentPresence();
@@ -115,6 +117,7 @@ public partial class MainForm : Form
         {
             _settingsService.Save(candidate);
             _settings = candidate;
+            UiTheme.Apply(candidate.ThemeMode);
             RefreshSummary();
             ApplyCurrentPresence();
             _minimalModeForm.Render(_controlTower.Current);
@@ -181,6 +184,28 @@ public partial class MainForm : Form
                 : UiTheme.TextPrimary;
     }
 
+    private void MainForm_ThemeChanged(object? sender, EventArgs e)
+    {
+        if (IsDisposed || Disposing)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            if (IsHandleCreated)
+            {
+                BeginInvoke(() => MainForm_ThemeChanged(sender, e));
+            }
+
+            return;
+        }
+
+        UiStyles.ApplyControlTree(this);
+        UpdateStatus(_presence.Status);
+        _minimalModeForm.Render(_controlTower.Current);
+    }
+
     private void ApplyButton_Click(object? sender, EventArgs e)
     {
         if (_settings is null)
@@ -227,6 +252,7 @@ public partial class MainForm : Form
 
     private void MainForm_FormClosing(object? sender, FormClosingEventArgs e)
     {
+        UiTheme.ThemeChanged -= MainForm_ThemeChanged;
         _presence.Dispose();
         notifyIcon.Visible = false;
 
