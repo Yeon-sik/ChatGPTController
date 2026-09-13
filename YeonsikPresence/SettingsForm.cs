@@ -30,6 +30,7 @@ public partial class SettingsForm : Form
         smallTextTextBox.Text = Settings.SmallImageText;
         timerCheckBox.Checked = Settings.UseElapsedTimer;
         startWithWindowsCheckBox.Checked = Settings.StartWithWindows;
+        themeModeComboBox.SelectedItem = UiTheme.GetThemeModeLabel(Settings.ThemeMode);
         button1LabelTextBox.Text = Settings.Button1Label;
         button1UrlTextBox.Text = Settings.Button1Url;
         button2LabelTextBox.Text = Settings.Button2Label;
@@ -49,6 +50,9 @@ public partial class SettingsForm : Form
             SmallImageText = smallTextTextBox.Text,
             UseElapsedTimer = timerCheckBox.Checked,
             StartWithWindows = startWithWindowsCheckBox.Checked,
+            ThemeMode = themeModeComboBox.SelectedItem is string selectedTheme
+                ? UiTheme.ParseThemeMode(selectedTheme)
+                : Settings.ThemeMode,
             Button1Label = button1LabelTextBox.Text,
             Button1Url = button1UrlTextBox.Text,
             Button2Label = button2LabelTextBox.Text,

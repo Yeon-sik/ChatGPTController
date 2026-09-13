@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
+using YeonsikPresence;
 using YeonsikPresence.ControlTower.Models;
 using TaskStatus = YeonsikPresence.ControlTower.Models.TaskStatus;
 using Timer = System.Windows.Forms.Timer;
@@ -263,6 +264,12 @@ public sealed class ControlTowerView : UserControl
 		InitializeTaskGrid();
 		InitializeDailyUsageGrid();
 		InitializeRateLimitGrid();
+		UiStyles.ApplyControlTree(this);
+		UiStyles.RegisterThemeRoot(this);
+		UiTheme.ThemeChanged += UiTheme_ThemeChanged;
+		UiStyles.ApplyButton(refreshButton!, UiButtonStyle.Secondary);
+		UiStyles.ApplyButton(openLogFolderButton!, UiButtonStyle.Ghost);
+		UpdateTaskStatusFilterButtonStyles();
 	}
 
 	public void Render(ControlTowerSnapshot snapshot)
@@ -587,13 +594,48 @@ public sealed class ControlTowerView : UserControl
 			taskStatusFilterButton.Deconstruct(out var key, out var value);
 			string text = key;
 			Button button = value;
-			Color accent = GetTaskStatusAccent(text);
 			bool isSelected = string.Equals(text, _selectedTaskStatusFilterKey, StringComparison.Ordinal);
-			button.BackColor = (isSelected ? accent : SystemColors.Window);
-			button.ForeColor = (isSelected ? Color.White : SystemColors.ControlText);
-			button.FlatAppearance.BorderColor = accent;
-			button.FlatAppearance.BorderSize = ((!isSelected) ? 1 : 2);
+			UiStyles.ApplyButton(
+				button,
+				isSelected ? UiButtonStyle.Primary : UiButtonStyle.Ghost,
+				isSelected ? GetTaskStatusAccent(text) : UiSemanticAccent.None);
 		}
+	}
+
+	private static UiSemanticAccent GetTaskStatusAccent(string key)
+	{
+		return key switch
+		{
+			"running" => UiSemanticAccent.Info,
+			"input" => UiSemanticAccent.Warning,
+			"approval" => UiSemanticAccent.Warning,
+			"completed" => UiSemanticAccent.Completed,
+			"failed" => UiSemanticAccent.Danger,
+			"unknown" => UiSemanticAccent.Muted,
+			_ => UiSemanticAccent.Primary,
+		};
+	}
+
+	private void UiTheme_ThemeChanged(object? sender, EventArgs e)
+	{
+		if (IsDisposed || Disposing)
+		{
+			return;
+		}
+
+		if (InvokeRequired)
+		{
+			if (IsHandleCreated)
+			{
+				BeginInvoke(() => UiTheme_ThemeChanged(sender, e));
+			}
+
+			return;
+		}
+
+		UiStyles.ApplyControlTree(this);
+		UpdateTaskStatusFilterButtonStyles();
+		Render(_currentSnapshot);
 	}
 
 	private void RefreshButton_Click(object? sender, EventArgs e)
@@ -613,10 +655,10 @@ public sealed class ControlTowerView : UserControl
 
 	private void DailyUsageChartPanel_Paint(object? sender, PaintEventArgs e)
 	{
-		e.Graphics.Clear(SystemColors.Window);
+		e.Graphics.Clear(UiTheme.Surface);
 		if (_dailyUsageBuckets.Count == 0)
 		{
-			TextRenderer.DrawText(e.Graphics, "표시할 일별 사용량이 없습니다.", Font, dailyUsageChartPanel.ClientRectangle, SystemColors.GrayText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+			TextRenderer.DrawText(e.Graphics, "표시할 일별 사용량이 없습니다.", Font, dailyUsageChartPanel.ClientRectangle, UiTheme.TextMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 			return;
 		}
 		DailyUsageBucket[] validBuckets = (from dailyUsageBucket in _dailyUsageBuckets.Where(delegate(DailyUsageBucket dailyUsageBucket)
@@ -628,7 +670,7 @@ public sealed class ControlTowerView : UserControl
 			select dailyUsageBucket).ToArray();
 		if (validBuckets.Length == 0)
 		{
-			TextRenderer.DrawText(e.Graphics, "버킷 토큰 값이 없어 차트를 그릴 수 없습니다.", Font, dailyUsageChartPanel.ClientRectangle, SystemColors.GrayText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+			TextRenderer.DrawText(e.Graphics, "버킷 토큰 값이 없어 차트를 그릴 수 없습니다.", Font, dailyUsageChartPanel.ClientRectangle, UiTheme.TextMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 			return;
 		}
 		Rectangle bounds = dailyUsageChartPanel.ClientRectangle;
@@ -639,9 +681,9 @@ public sealed class ControlTowerView : UserControl
 		int plotWidth = Math.Max(1, bounds.Width - paddingLeft - paddingRight);
 		int plotHeight = Math.Max(1, bounds.Height - paddingTop - paddingBottom);
 		long maxTokens = validBuckets.Max((DailyUsageBucket dailyUsageBucket) => dailyUsageBucket.Tokens.GetValueOrDefault());
-		using Pen axisPen = new Pen(Color.Gainsboro, 1f);
-		using SolidBrush barBrush = new SolidBrush(Color.SteelBlue);
-		using SolidBrush labelBrush = new SolidBrush(SystemColors.ControlText);
+		using Pen axisPen = new Pen(UiTheme.Border, 1f);
+		using SolidBrush barBrush = new SolidBrush(UiTheme.Info);
+		using SolidBrush labelBrush = new SolidBrush(UiTheme.TextSecondary);
 		e.Graphics.DrawLine(axisPen, paddingLeft, paddingTop + plotHeight, paddingLeft + plotWidth, paddingTop + plotHeight);
 		int barSpacing = 6;
 		int barWidth = Math.Max(12, (plotWidth - (validBuckets.Length - 1) * barSpacing) / Math.Max(validBuckets.Length, 1));
@@ -713,34 +755,20 @@ public sealed class ControlTowerView : UserControl
 	{
 		var (background, foreground) = status switch
 		{
-			TaskStatus.Running => (Color.AliceBlue, Color.SteelBlue),
-			TaskStatus.RecentlyActive => (Color.LightCyan, Color.Teal),
-			TaskStatus.InputRequired => (Color.LemonChiffon, Color.DarkGoldenrod),
-			TaskStatus.ApprovalRequired => (Color.Moccasin, Color.DarkOrange),
-			TaskStatus.Completed => (Color.Honeydew, Color.SeaGreen),
-			TaskStatus.Failed => (Color.MistyRose, Color.Firebrick),
-			TaskStatus.Idle => (Color.WhiteSmoke, Color.SlateGray),
-			_ => (Color.Gainsboro, Color.DimGray),
+			TaskStatus.Running => (UiTheme.InfoSurface, UiTheme.Info),
+			TaskStatus.RecentlyActive => (UiTheme.InfoSurface, UiTheme.RecentlyActive),
+			TaskStatus.InputRequired => (UiTheme.WarningSurface, UiTheme.Warning),
+			TaskStatus.ApprovalRequired => (UiTheme.WarningSurface, UiTheme.Warning),
+			TaskStatus.Completed => (UiTheme.SuccessSurface, UiTheme.Success),
+			TaskStatus.Failed => (UiTheme.DangerSurface, UiTheme.Danger),
+			TaskStatus.Idle => (UiTheme.SurfaceSubtle, UiTheme.TextMuted),
+			_ => (UiTheme.WorkspaceBackground, UiTheme.TextMuted),
 		};
 		DataGridViewCell dataGridViewCell = row.Cells["status"];
 		dataGridViewCell.Style.BackColor = background;
 		dataGridViewCell.Style.ForeColor = foreground;
 		dataGridViewCell.Style.SelectionBackColor = foreground;
-		dataGridViewCell.Style.SelectionForeColor = Color.White;
-	}
-
-	private static Color GetTaskStatusAccent(string key)
-	{
-		return key switch
-		{
-			"running" => Color.SteelBlue,
-			"input" => Color.DarkGoldenrod,
-			"approval" => Color.DarkOrange,
-			"completed" => Color.SeaGreen,
-			"failed" => Color.Firebrick,
-			"unknown" => Color.DimGray,
-			_ => SystemColors.Highlight,
-		};
+		dataGridViewCell.Style.SelectionForeColor = UiTheme.TextPrimary;
 	}
 
 	private static string FormatConnectionState(CodexConnectionState state)
@@ -1182,6 +1210,7 @@ public sealed class ControlTowerView : UserControl
 	{
 		if (disposing && components != null)
 		{
+			UiTheme.ThemeChanged -= UiTheme_ThemeChanged;
 			components.Dispose();
 		}
 		base.Dispose(disposing);
@@ -1191,7 +1220,7 @@ public sealed class ControlTowerView : UserControl
 	{
 		this.components = new System.ComponentModel.Container();
 		this.rootLayoutPanel = new System.Windows.Forms.TableLayoutPanel();
-		this.summaryGroupBox = new System.Windows.Forms.GroupBox();
+		this.summaryGroupBox = new UiCardGroupBox();
 		this.summaryScrollPanel = new System.Windows.Forms.Panel();
 		this.summaryTableLayout = new System.Windows.Forms.TableLayoutPanel();
 		this.connectionTitleLabel = new System.Windows.Forms.Label();
@@ -1222,7 +1251,7 @@ public sealed class ControlTowerView : UserControl
 		this.resetCreditCountValueLabel = new System.Windows.Forms.Label();
 		this.nearestCreditExpiryTitleLabel = new System.Windows.Forms.Label();
 		this.nearestCreditExpiryValueLabel = new System.Windows.Forms.Label();
-		this.mainTabControl = new System.Windows.Forms.TabControl();
+		this.mainTabControl = new UiTabControl();
 		this.tasksTabPage = new System.Windows.Forms.TabPage();
 		this.usageTabPage = new System.Windows.Forms.TabPage();
 		this.diagnosticsTabPage = new System.Windows.Forms.TabPage();
@@ -1231,7 +1260,7 @@ public sealed class ControlTowerView : UserControl
 		this.taskFilterTitleLabel = new System.Windows.Forms.Label();
 		this.tasksDataGridView = new System.Windows.Forms.DataGridView();
 		this.usageLayoutPanel = new System.Windows.Forms.TableLayoutPanel();
-		this.usageSummaryGroupBox = new System.Windows.Forms.GroupBox();
+		this.usageSummaryGroupBox = new UiCardGroupBox();
 		this.usageSummaryTableLayout = new System.Windows.Forms.TableLayoutPanel();
 		this.lifetimeTitleLabel = new System.Windows.Forms.Label();
 		this.lifetimeValueLabel = new System.Windows.Forms.Label();
@@ -1249,9 +1278,9 @@ public sealed class ControlTowerView : UserControl
 		this.longestStreakValueLabel = new System.Windows.Forms.Label();
 		this.usageDetailsSplitContainer = new System.Windows.Forms.SplitContainer();
 		this.dailyUsageSplitContainer = new System.Windows.Forms.SplitContainer();
-		this.dailyBucketsGroupBox = new System.Windows.Forms.GroupBox();
+		this.dailyBucketsGroupBox = new UiCardGroupBox();
 		this.dailyBucketsDataGridView = new System.Windows.Forms.DataGridView();
-		this.dailyUsageChartGroupBox = new System.Windows.Forms.GroupBox();
+		this.dailyUsageChartGroupBox = new UiCardGroupBox();
 		this.dailyUsageChartPanel = new System.Windows.Forms.Panel();
 		this.rateLimitLayoutPanel = new System.Windows.Forms.TableLayoutPanel();
 		this.rateLimitSummaryPanel = new System.Windows.Forms.FlowLayoutPanel();
@@ -1260,11 +1289,11 @@ public sealed class ControlTowerView : UserControl
 		this.usageNearestExpiryTitleLabel = new System.Windows.Forms.Label();
 		this.usageNearestExpiryValueLabel = new System.Windows.Forms.Label();
 		this.usageCreditNoteLabel = new System.Windows.Forms.Label();
-		this.rateLimitsGroupBox = new System.Windows.Forms.GroupBox();
+		this.rateLimitsGroupBox = new UiCardGroupBox();
 		this.rateLimitsDataGridView = new System.Windows.Forms.DataGridView();
 		this.rateLimitHintLabel = new System.Windows.Forms.Label();
 		this.diagnosticsLayoutPanel = new System.Windows.Forms.TableLayoutPanel();
-		this.diagnosticsSummaryGroupBox = new System.Windows.Forms.GroupBox();
+		this.diagnosticsSummaryGroupBox = new UiCardGroupBox();
 		this.diagnosticsSummaryTableLayout = new System.Windows.Forms.TableLayoutPanel();
 		this.lastSyncTitleLabel = new System.Windows.Forms.Label();
 		this.lastSyncValueLabel = new System.Windows.Forms.Label();
@@ -1278,7 +1307,7 @@ public sealed class ControlTowerView : UserControl
 		this.loadedThreadsValueLabel = new System.Windows.Forms.Label();
 		this.usageApiTitleLabel = new System.Windows.Forms.Label();
 		this.usageApiValueLabel = new System.Windows.Forms.Label();
-		this.diagnosticsErrorsGroupBox = new System.Windows.Forms.GroupBox();
+		this.diagnosticsErrorsGroupBox = new UiCardGroupBox();
 		this.diagnosticsErrorsTableLayout = new System.Windows.Forms.TableLayoutPanel();
 		this.authErrorTitleLabel = new System.Windows.Forms.Label();
 		this.authErrorTextBox = new System.Windows.Forms.TextBox();
@@ -1451,7 +1480,8 @@ public sealed class ControlTowerView : UserControl
 		this.tasksTabPage.Size = new System.Drawing.Size(1168, 425);
 		this.tasksTabPage.TabIndex = 0;
 		this.tasksTabPage.Text = "작업";
-		this.tasksTabPage.UseVisualStyleBackColor = true;
+		this.tasksTabPage.BackColor = UiTheme.WorkspaceBackground;
+		this.tasksTabPage.UseVisualStyleBackColor = false;
 		this.usageTabPage.Controls.Add(this.usageLayoutPanel);
 		this.usageTabPage.Location = new System.Drawing.Point(4, 29);
 		this.usageTabPage.Name = "usageTabPage";
@@ -1459,7 +1489,8 @@ public sealed class ControlTowerView : UserControl
 		this.usageTabPage.Size = new System.Drawing.Size(1168, 425);
 		this.usageTabPage.TabIndex = 1;
 		this.usageTabPage.Text = "사용량";
-		this.usageTabPage.UseVisualStyleBackColor = true;
+		this.usageTabPage.BackColor = UiTheme.WorkspaceBackground;
+		this.usageTabPage.UseVisualStyleBackColor = false;
 		this.diagnosticsTabPage.Controls.Add(this.diagnosticsLayoutPanel);
 		this.diagnosticsTabPage.Location = new System.Drawing.Point(4, 29);
 		this.diagnosticsTabPage.Name = "diagnosticsTabPage";
@@ -1467,7 +1498,8 @@ public sealed class ControlTowerView : UserControl
 		this.diagnosticsTabPage.Size = new System.Drawing.Size(1168, 425);
 		this.diagnosticsTabPage.TabIndex = 2;
 		this.diagnosticsTabPage.Text = "진단";
-		this.diagnosticsTabPage.UseVisualStyleBackColor = true;
+		this.diagnosticsTabPage.BackColor = UiTheme.WorkspaceBackground;
+		this.diagnosticsTabPage.UseVisualStyleBackColor = false;
 		this.tasksLayoutPanel.ColumnCount = 1;
 		this.tasksLayoutPanel.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 100f));
 		this.tasksLayoutPanel.Controls.Add(this.tasksFilterPanel, 0, 0);
@@ -1501,7 +1533,7 @@ public sealed class ControlTowerView : UserControl
 		this.tasksDataGridView.AllowUserToAddRows = false;
 		this.tasksDataGridView.AllowUserToDeleteRows = false;
 		this.tasksDataGridView.AllowUserToResizeRows = false;
-		this.tasksDataGridView.BackgroundColor = System.Drawing.SystemColors.Window;
+		this.tasksDataGridView.BackgroundColor = UiTheme.Surface;
 		this.tasksDataGridView.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
 		this.tasksDataGridView.Dock = System.Windows.Forms.DockStyle.Fill;
 		this.tasksDataGridView.Location = new System.Drawing.Point(0, 48);
@@ -1609,7 +1641,7 @@ public sealed class ControlTowerView : UserControl
 		this.dailyBucketsDataGridView.AllowUserToAddRows = false;
 		this.dailyBucketsDataGridView.AllowUserToDeleteRows = false;
 		this.dailyBucketsDataGridView.AllowUserToResizeRows = false;
-		this.dailyBucketsDataGridView.BackgroundColor = System.Drawing.SystemColors.Window;
+		this.dailyBucketsDataGridView.BackgroundColor = UiTheme.Surface;
 		this.dailyBucketsDataGridView.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
 		this.dailyBucketsDataGridView.Dock = System.Windows.Forms.DockStyle.Fill;
 		this.dailyBucketsDataGridView.Location = new System.Drawing.Point(8, 24);
@@ -1630,7 +1662,7 @@ public sealed class ControlTowerView : UserControl
 		this.dailyUsageChartGroupBox.TabIndex = 0;
 		this.dailyUsageChartGroupBox.TabStop = false;
 		this.dailyUsageChartGroupBox.Text = "간단 막대";
-		this.dailyUsageChartPanel.BackColor = System.Drawing.SystemColors.Window;
+		this.dailyUsageChartPanel.BackColor = UiTheme.Surface;
 		this.dailyUsageChartPanel.Dock = System.Windows.Forms.DockStyle.Fill;
 		this.dailyUsageChartPanel.Location = new System.Drawing.Point(8, 24);
 		this.dailyUsageChartPanel.Name = "dailyUsageChartPanel";
@@ -1683,7 +1715,7 @@ public sealed class ControlTowerView : UserControl
 		this.usageNearestExpiryValueLabel.Margin = new System.Windows.Forms.Padding(0, 2, 24, 0);
 		this.usageNearestExpiryValueLabel.Text = "정보 없음";
 		this.usageCreditNoteLabel.AutoSize = true;
-		this.usageCreditNoteLabel.ForeColor = System.Drawing.SystemColors.GrayText;
+		UiStyles.ApplyLabel(this.usageCreditNoteLabel, UiSemanticTextRole.Muted);
 		this.usageCreditNoteLabel.Location = new System.Drawing.Point(470, 10);
 		this.usageCreditNoteLabel.Margin = new System.Windows.Forms.Padding(0, 2, 0, 0);
 		this.usageCreditNoteLabel.Text = "";
@@ -1700,7 +1732,7 @@ public sealed class ControlTowerView : UserControl
 		this.rateLimitsDataGridView.AllowUserToAddRows = false;
 		this.rateLimitsDataGridView.AllowUserToDeleteRows = false;
 		this.rateLimitsDataGridView.AllowUserToResizeRows = false;
-		this.rateLimitsDataGridView.BackgroundColor = System.Drawing.SystemColors.Window;
+		this.rateLimitsDataGridView.BackgroundColor = UiTheme.Surface;
 		this.rateLimitsDataGridView.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
 		this.rateLimitsDataGridView.Dock = System.Windows.Forms.DockStyle.Fill;
 		this.rateLimitsDataGridView.Location = new System.Drawing.Point(8, 24);
@@ -1713,7 +1745,7 @@ public sealed class ControlTowerView : UserControl
 		this.rateLimitsDataGridView.Size = new System.Drawing.Size(1136, 17);
 		this.rateLimitsDataGridView.TabIndex = 0;
 		this.rateLimitHintLabel.Dock = System.Windows.Forms.DockStyle.Fill;
-		this.rateLimitHintLabel.ForeColor = System.Drawing.SystemColors.GrayText;
+		UiStyles.ApplyLabel(this.rateLimitHintLabel, UiSemanticTextRole.Muted);
 		this.rateLimitHintLabel.Location = new System.Drawing.Point(0, 91);
 		this.rateLimitHintLabel.Margin = new System.Windows.Forms.Padding(0);
 		this.rateLimitHintLabel.Name = "rateLimitHintLabel";
@@ -1844,7 +1876,7 @@ public sealed class ControlTowerView : UserControl
 		this.diagnosticsFooterLayout.Size = new System.Drawing.Size(1152, 64);
 		this.diagnosticsFooterLayout.TabIndex = 2;
 		this.diagnosticsNoticeLabel.Dock = System.Windows.Forms.DockStyle.Fill;
-		this.diagnosticsNoticeLabel.ForeColor = System.Drawing.SystemColors.GrayText;
+		UiStyles.ApplyLabel(this.diagnosticsNoticeLabel, UiSemanticTextRole.Muted);
 		this.diagnosticsNoticeLabel.Location = new System.Drawing.Point(0, 0);
 		this.diagnosticsNoticeLabel.Margin = new System.Windows.Forms.Padding(0, 0, 16, 0);
 		this.diagnosticsNoticeLabel.Name = "diagnosticsNoticeLabel";
@@ -1943,7 +1975,8 @@ public sealed class ControlTowerView : UserControl
 	{
 		label.AutoSize = true;
 		label.Dock = DockStyle.Fill;
-		label.Font = new Font("Segoe UI", 9f, FontStyle.Bold, GraphicsUnit.Point);
+		label.Font = UiTheme.SmallSemiboldFont;
+		UiStyles.ApplyLabel(label, UiSemanticTextRole.Secondary);
 		label.Text = text;
 		label.TextAlign = ContentAlignment.MiddleLeft;
 	}
@@ -1954,6 +1987,8 @@ public sealed class ControlTowerView : UserControl
 		label.Dock = DockStyle.Fill;
 		label.Text = "정보 없음";
 		label.TextAlign = ContentAlignment.MiddleLeft;
+		UiStyles.ApplyLabel(label, UiSemanticTextRole.Primary);
+		label.Font = UiTheme.BodyFont;
 	}
 
 	private static void ConfigureReadOnlyMultilineTextBox(TextBox textBox)
@@ -1962,5 +1997,6 @@ public sealed class ControlTowerView : UserControl
 		textBox.Multiline = true;
 		textBox.ReadOnly = true;
 		textBox.ScrollBars = ScrollBars.Vertical;
+		UiStyles.ApplyInput(textBox);
 	}
 }
