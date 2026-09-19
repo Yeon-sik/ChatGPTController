@@ -340,9 +340,14 @@ public partial class MainForm : Form
 
     private void AddAccount()
     {
+        if (!TryPromptForAccountName(out var displayName))
+        {
+            return;
+        }
+
         try
         {
-            _accountFleet.AddAccountAndStartLogin();
+            _accountFleet.AddAccountAndStartLogin(displayName);
         }
         catch (Exception ex)
         {
@@ -358,9 +363,14 @@ public partial class MainForm : Form
 
     private void AddIndependentAccount()
     {
+        if (!TryPromptForAccountName(out var displayName))
+        {
+            return;
+        }
+
         try
         {
-            _accountFleet.AddIndependentAccount();
+            _accountFleet.AddIndependentAccount(displayName);
         }
         catch (Exception ex)
         {
@@ -372,6 +382,22 @@ public partial class MainForm : Form
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
+    }
+
+    private bool TryPromptForAccountName(out string displayName)
+    {
+        using var dialog = new AccountNameDialog(
+            string.Empty,
+            allowEmpty: true,
+            title: "새 계정 이름");
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            displayName = string.Empty;
+            return false;
+        }
+
+        displayName = dialog.DisplayName;
+        return true;
     }
 
     private void LoginAccount(Guid profileId)
