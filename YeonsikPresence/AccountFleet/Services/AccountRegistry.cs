@@ -95,7 +95,8 @@ public sealed class AccountRegistry
     }
 
     public CodexAccountProfile CreatePendingProfile(
-        DateTimeOffset? createdAt = null)
+        DateTimeOffset? createdAt = null,
+        string? displayName = null)
     {
         lock (_gate)
         {
@@ -106,7 +107,9 @@ public sealed class AccountRegistry
             var profile = new CodexAccountProfile
             {
                 ProfileId = profileId,
-                DisplayName = $"계정 {_profiles.Count + 1}",
+                DisplayName = string.IsNullOrWhiteSpace(displayName)
+                    ? string.Empty
+                    : displayName.Trim(),
                 SortOrder = _profiles.Count,
                 CodexHomePath = profileHome,
                 CreatedAt = createdAt ?? DateTimeOffset.Now
@@ -133,8 +136,9 @@ public sealed class AccountRegistry
     /// subsequent Codex login launched with this profile's CODEX_HOME.
     /// </summary>
     public CodexAccountProfile CreateIndependentProfile(
-        DateTimeOffset? createdAt = null)
-        => CreatePendingProfile(createdAt);
+        DateTimeOffset? createdAt = null,
+        string? displayName = null)
+        => CreatePendingProfile(createdAt, displayName);
 
     public AccountBindingResult BindAuthenticatedAccount(
         Guid profileId,
@@ -421,12 +425,9 @@ public sealed class AccountRegistry
                 continue;
             }
 
-            _profiles.Add(profile with
-            {
-                DisplayName = string.IsNullOrWhiteSpace(profile.DisplayName)
-                    ? $"계정 {_profiles.Count + 1}"
-                    : profile.DisplayName.Trim()
-            });
+            // DisplayName may intentionally be empty. Preserve existing
+            // registry values and let the UI fall back to email/new-account.
+            _profiles.Add(profile);
         }
 
         foreach (var profileId in document.PendingRemovalProfileIds ?? [])

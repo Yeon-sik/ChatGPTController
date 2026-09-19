@@ -474,6 +474,10 @@ try
         DateTimeOffset.Parse(
             "2026-08-31T01:01:00+09:00",
             System.Globalization.CultureInfo.InvariantCulture));
+    Check(
+        profileOne.DisplayName == string.Empty &&
+        profileTwo.DisplayName == string.Empty,
+        "new registry profiles preserve an intentionally empty display name");
     var firstBinding = registry.BindAuthenticatedAccount(
         profileOne.ProfileId,
         new AccountSnapshot
@@ -552,8 +556,9 @@ try
     Check(
         reloadedRegistry.Profiles.Count == 2 &&
         reloadedRegistry.Profiles[0].ProfileId == profileTwo.ProfileId &&
+        reloadedRegistry.Profiles[0].DisplayName == string.Empty &&
         reloadedRegistry.Profiles[1].DisplayName == "Primary account",
-        "account registry roundtrip preserves UUIDs and display order");
+        "account registry roundtrip preserves UUIDs, blank names, and display order");
     Check(
         reloadedRegistry.Profiles.All(profile =>
             Path.GetFullPath(profile.CodexHomePath)
@@ -3097,28 +3102,24 @@ var fleetCardRendered = await StaTest.RunAsync(() =>
         .OfType<Button>()
         .Select(button => button.Text)
         .ToArray();
-    var statusDetailsButton = Descendants(view)
-        .OfType<Button>()
-        .SingleOrDefault(button => button.Text == "상세");
-    var groups = Descendants(view)
-        .OfType<GroupBox>()
-        .Select(group => group.Text)
-        .ToArray();
-    return labels.Contains("5시간 Codex 한도") &&
-           labels.Any(label => label.Contains(
-               "초기화 예정 시각 미확정 · 현재 상태 미확인",
-               StringComparison.Ordinal)) &&
+    var card = Descendants(view)
+        .OfType<Panel>()
+        .SingleOrDefault(panel => panel.AccessibleRole == AccessibleRole.PushButton);
+    return labels.Contains("5시간 한도") &&
+           labels.Contains("7일 한도") &&
+           labels.Contains("리셋 미확정") &&
+           labels.Contains("Billing account") &&
+           labels.Contains("상태 · 로그인 필요") &&
            buttons.Contains("+ 계정 추가") &&
-           buttons.Contains("다시 로그인") &&
-           buttons.Contains("이름 변경") &&
-           buttons.Contains("제거") &&
+           !buttons.Contains("다시 로그인") &&
+           !buttons.Contains("이름 변경") &&
+           !buttons.Contains("제거") &&
            !labels.Any(label => label.Contains("HTTP 401", StringComparison.Ordinal)) &&
-           statusDetailsButton?.AccessibleDescription == "HTTP 401" &&
-           groups.Contains("Billing account");
+           card is { Width: >= 260 and <= 280, Height: >= 260 and <= 280 };
 });
 Check(
     fleetCardRendered,
-    "account fleet card renders quota, reset semantics, and account actions");
+    "account fleet card renders square quota summary and keeps actions out of the card");
 
 var staleFleetCardRendered = await StaTest.RunAsync(() =>
 {
@@ -3175,24 +3176,18 @@ var staleFleetCardRendered = await StaTest.RunAsync(() =>
         .Select(label => label.Text)
         .ToArray();
     return labels.Any(label =>
-               label.Contains(
-                    "로그아웃됨 · 다시 로그인 필요",
-                    StringComparison.Ordinal)) &&
-           labels.Any(label =>
-               label.Contains(
-                    "마지막 정상 조회 데이터 · 마지막 정상 확인",
-                    StringComparison.Ordinal)) &&
+               label.Contains("상태 · 로그인 필요", StringComparison.Ordinal)) &&
            labels.Any(label =>
                label.Contains(
                     "마지막 확인 잔여 65%",
                     StringComparison.Ordinal)) &&
            labels.All(label =>
                !label.Contains(
-                    "사용 가능 2개",
+                    "남은 2개",
                     StringComparison.Ordinal)) &&
            labels.Any(label =>
                label.Contains(
-                    "초기화 예정 시각 경과 · 현재 상태 미확인",
+                    "예정 시각 경과 · 현재 미확인",
                     StringComparison.Ordinal));
 });
 Check(
@@ -3231,12 +3226,12 @@ var staleFutureResetRendered = await StaTest.RunAsync(() =>
         .OfType<Label>()
         .Select(label => label.Text)
         .ToArray();
-    var expectedReset = resetAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+    var expectedReset = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
+        resetAt,
+        "Korea Standard Time").ToString("yy.MM.dd HH:mm");
     return labels.Any(label => label.Contains(
-               $"마지막 확인 잔여 92% · 초기화 예정 {expectedReset}",
+               $"이전 예정 {expectedReset} (KST)",
                StringComparison.Ordinal)) &&
-           labels.Any(label => label.Contains("시간", StringComparison.Ordinal) &&
-                              label.Contains("후", StringComparison.Ordinal)) &&
            labels.All(label => !label.Contains("현재 상태 미확인", StringComparison.Ordinal));
 });
 Check(
@@ -3286,10 +3281,8 @@ var staleRecoveryRendered = await StaTest.RunAsync(() =>
         .OfType<Label>()
         .Select(label => label.Text)
         .ToArray();
-    return labels.Any(label => label.Contains("정상 · 실시간", StringComparison.Ordinal)) &&
-           labels.Any(label => label.Contains("실시간 데이터", StringComparison.Ordinal)) &&
-           labels.Any(label => label.Contains("사용 8% · 잔여 92%", StringComparison.Ordinal)) &&
-           labels.All(label => !label.Contains("마지막 정상 조회 데이터", StringComparison.Ordinal)) &&
+    return labels.Any(label => label.Contains("상태 · 정상", StringComparison.Ordinal)) &&
+           labels.Any(label => label == "잔여 92%") &&
            labels.All(label => !label.Contains("마지막 확인 잔여", StringComparison.Ordinal));
 });
 Check(
@@ -3330,7 +3323,7 @@ var liveFleetStatusRendered = await StaTest.RunAsync(() =>
     var hasLiveStatus = Descendants(view)
         .OfType<Label>()
         .Any(label => label.Text.Contains(
-            "정상 · 실시간",
+            "상태 · 정상",
             StringComparison.Ordinal));
     var hasIndependentLoginButton = Descendants(view)
         .OfType<Button>()
@@ -3373,6 +3366,220 @@ var remainingOnlyQuotaRendered = await StaTest.RunAsync(() =>
 Check(
     remainingOnlyQuotaRendered,
     "remaining-only quota is not displayed twice");
+
+var fleetGridContract = await StaTest.RunAsync(() =>
+{
+    using var host = new Form { ClientSize = new Size(650, 760) };
+    using var view = new AccountFleetView { Dock = DockStyle.Fill };
+    host.Controls.Add(view);
+    host.Show();
+    var accounts = Enumerable.Range(0, 8)
+        .Select(index => new QuotaAccountSnapshot
+        {
+            Profile = new CodexAccountProfile
+            {
+                ProfileId = Guid.NewGuid(),
+                DisplayName = index is 0 or 1 ? string.Empty : $"Account {index + 1}",
+                Email = index == 0 ? "fallback@example.com" : null
+            },
+            FiveHour = new QuotaWindowSnapshot
+            {
+                Kind = QuotaWindowKind.FiveHour,
+                RemainingPercent = 25 + index,
+                ResetsAt = index == 7 ? DateTimeOffset.Now.AddMinutes(-1) : null,
+                ResetTimingState = index == 7
+                    ? QuotaResetTimingState.Exact
+                    : QuotaResetTimingState.Unknown
+            },
+            Weekly = new QuotaWindowSnapshot
+            {
+                Kind = QuotaWindowKind.Weekly,
+                RemainingPercent = 75 - index
+            },
+            Status = AccountFleetStatus.Connected
+        })
+        .ToArray();
+    view.Render(new AccountFleetSnapshot { Accounts = accounts });
+    host.PerformLayout();
+    Application.DoEvents();
+
+    var flow = Descendants(view).OfType<FlowLayoutPanel>()
+        .Single(panel => panel.AutoScroll);
+    var cards = flow.Controls.Cast<Control>()
+        .Where(control => control.AccessibleRole == AccessibleRole.PushButton)
+        .ToArray();
+    var firstSevenColors = cards.Take(7).Select(card => card.BackColor).ToArray();
+    var labels = Descendants(view).OfType<Label>().Select(label => label.Text).ToArray();
+    var progressBars = Descendants(view)
+        .Where(control => control.AccessibleName?.Contains("잔여량", StringComparison.Ordinal) == true)
+        .ToArray();
+    return flow.FlowDirection == FlowDirection.LeftToRight &&
+           flow.WrapContents &&
+           cards.Length == 8 &&
+           cards.All(card => card.Width == card.Height && card.Width is >= 260 and <= 280) &&
+           cards[1].Left > cards[0].Left &&
+           cards[2].Top > cards[0].Top &&
+           firstSevenColors.Distinct().Count() == 7 &&
+           cards[0].BackColor == cards[7].BackColor &&
+           labels.Contains("fallback@example.com") &&
+           labels.Contains("새 계정") &&
+           labels.Contains("상태 · 리셋됨/만료") &&
+           progressBars.Length == 16 &&
+           progressBars.All(progress => progress.AccessibleDescription?.Contains("잔여", StringComparison.Ordinal) == true);
+});
+Check(
+    fleetGridContract,
+    "account fleet uses wrapping square rainbow cards, email fallback, and remaining-percent bars");
+
+var fleetDetailContract = await StaTest.RunAsync(() =>
+{
+    using var host = new Form { ClientSize = new Size(720, 760) };
+    using var view = new AccountFleetView { Dock = DockStyle.Fill };
+    host.Controls.Add(view);
+    var loginRequested = false;
+    view.LoginRequested += (_, _) => loginRequested = true;
+    var firstExpiry = DateTimeOffset.Parse(
+        "2026-10-01T00:00:00Z",
+        System.Globalization.CultureInfo.InvariantCulture);
+    var secondExpiry = firstExpiry.AddDays(3);
+    view.Render(new AccountFleetSnapshot
+    {
+        Accounts =
+        [
+            new QuotaAccountSnapshot
+            {
+                Profile = new CodexAccountProfile
+                {
+                    ProfileId = Guid.NewGuid(),
+                    DisplayName = "Detail account"
+                },
+                Account = new AccountSnapshot
+                {
+                    Email = "detail@example.com",
+                    PlanType = "pro"
+                },
+                FiveHour = new QuotaWindowSnapshot
+                {
+                    Kind = QuotaWindowKind.FiveHour,
+                    UsedPercent = 20,
+                    RemainingPercent = 80,
+                    ResetsAt = firstExpiry,
+                    ResetTimingState = QuotaResetTimingState.Exact
+                },
+                Weekly = new QuotaWindowSnapshot
+                {
+                    Kind = QuotaWindowKind.Weekly,
+                    UsedPercent = 45,
+                    RemainingPercent = 55,
+                    ResetTimingState = QuotaResetTimingState.NotStartedUnknown,
+                    ResetTimingNote = "미개시 / reset 시각 미확정"
+                },
+                ResetCredits = new ResetCreditCollection
+                {
+                    AvailableCount = 2,
+                    Credits =
+                    [
+                        new ResetCreditSnapshot
+                        {
+                            Title = "Credit A",
+                            ExpiresAtUnixSeconds = firstExpiry.ToUnixTimeSeconds()
+                        },
+                        new ResetCreditSnapshot
+                        {
+                            Title = "Credit B",
+                            ExpiresAtUnixSeconds = secondExpiry.ToUnixTimeSeconds()
+                        }
+                    ]
+                },
+                Status = AccountFleetStatus.AuthenticationRequired,
+                LastSuccessfulQueryAt = firstExpiry.AddHours(-1),
+                IsStale = true,
+                StatusDetail = "HTTP 401"
+            }
+        ]
+    });
+    host.Show();
+    Application.DoEvents();
+
+    var card = Descendants(view)
+        .Single(control => control.AccessibleRole == AccessibleRole.PushButton);
+    var cardLabels = Descendants(card)
+        .OfType<Label>()
+        .Select(label => label.Text)
+        .ToArray();
+    var firstExpiryKst = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
+        firstExpiry,
+        "Korea Standard Time").ToString("yy.MM.dd HH:mm");
+    var secondExpiryKst = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
+        secondExpiry,
+        "Korea Standard Time").ToString("yy.MM.dd HH:mm");
+    var cardShowsNearestExpiryOnly =
+        cardLabels.Any(label => label.Contains(firstExpiryKst, StringComparison.Ordinal)) &&
+        cardLabels.All(label => !label.Contains(secondExpiryKst, StringComparison.Ordinal));
+    var detailOpened = false;
+    var hasAllDetails = false;
+    var hasAllActions = false;
+    using var dialogProbe = new System.Windows.Forms.Timer { Interval = 50 };
+    dialogProbe.Tick += (_, _) =>
+    {
+        var detail = Application.OpenForms.Cast<Form>()
+            .FirstOrDefault(form => form.Text.Contains("계정 상세", StringComparison.Ordinal));
+        if (detail is null)
+        {
+            return;
+        }
+
+        dialogProbe.Stop();
+        detailOpened = true;
+        var labels = Descendants(detail).OfType<Label>().Select(label => label.Text).ToArray();
+        var buttons = Descendants(detail).OfType<Button>().Select(button => button.Text).ToArray();
+        hasAllDetails = new[]
+        {
+            "이름",
+            "이메일",
+            "Plan",
+            "인증 상태",
+            "데이터 상태 / stale",
+            "마지막 정상 조회",
+            "5시간 한도",
+            "7일 한도",
+            "Reset Credit 전체",
+            "StatusDetail"
+        }.All(labels.Contains) &&
+        labels.Any(label => label.Contains("Credit A", StringComparison.Ordinal)) &&
+        labels.Any(label => label.Contains("Credit B", StringComparison.Ordinal)) &&
+        labels.Any(label => label.Contains("HTTP 401", StringComparison.Ordinal)) &&
+        labels.Any(label => label.Contains("(KST)", StringComparison.Ordinal)) &&
+        labels.Any(label => label.Contains("후", StringComparison.Ordinal));
+        hasAllActions = new[]
+        {
+            "다시 로그인",
+            "이름 변경",
+            "위로",
+            "아래로",
+            "제거",
+            "닫기"
+        }.All(buttons.Contains);
+        Descendants(detail).OfType<Button>()
+            .Single(button => button.Text == "다시 로그인")
+            .PerformClick();
+    };
+    dialogProbe.Start();
+    typeof(Control)
+        .GetMethod(
+            "OnClick",
+            System.Reflection.BindingFlags.Instance |
+            System.Reflection.BindingFlags.NonPublic)!
+        .Invoke(card, [EventArgs.Empty]);
+    return cardShowsNearestExpiryOnly &&
+           detailOpened &&
+           hasAllDetails &&
+           hasAllActions &&
+           loginRequested;
+});
+Check(
+    fleetDetailContract,
+    "clicking a fleet card opens full account details and routes existing management actions");
 
 var authenticatedAccountRendered = await StaTest.RunAsync(() =>
 {

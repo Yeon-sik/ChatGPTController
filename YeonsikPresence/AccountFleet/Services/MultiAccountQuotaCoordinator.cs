@@ -274,10 +274,12 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
         }
     }
 
-    public CodexAccountProfile AddAccountAndStartLogin()
+    public CodexAccountProfile AddAccountAndStartLogin(string? displayName = null)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        var profile = _registry.CreateIndependentProfile(_nowProvider());
+        var profile = _registry.CreateIndependentProfile(
+            _nowProvider(),
+            displayName);
         try
         {
             _lastSnapshots[profile.ProfileId] = new QuotaAccountSnapshot
@@ -301,10 +303,10 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
         }
     }
 
-    public CodexAccountProfile AddIndependentAccount()
+    public CodexAccountProfile AddIndependentAccount(string? displayName = null)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        return AddAccountAndStartLogin();
+        return AddAccountAndStartLogin(displayName);
     }
 
     public void StartLogin(Guid profileId)
