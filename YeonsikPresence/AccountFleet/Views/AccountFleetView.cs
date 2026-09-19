@@ -51,6 +51,7 @@ public sealed class AccountFleetView : UserControl
     private readonly Button _independentAccountButton;
     private readonly Timer _countdownTimer;
     private readonly List<AccountFleetCard> _cards = [];
+    private readonly Dictionary<Guid, AccountFleetCard> _cardsByProfileId = [];
     private AccountFleetSnapshot? _lastSnapshot;
 
     public AccountFleetView()
@@ -153,7 +154,7 @@ public sealed class AccountFleetView : UserControl
         root.Controls.Add(_cardsPanel, 0, 2);
         Controls.Add(root);
 
-        _countdownTimer = new Timer { Interval = 1000, Enabled = true };
+        _countdownTimer = new Timer { Interval = 30_000, Enabled = true };
         _countdownTimer.Tick += (_, _) =>
         {
             foreach (var card in _cards)
@@ -188,48 +189,121 @@ public sealed class AccountFleetView : UserControl
         }
 
         _lastSnapshot = snapshot;
-        _summaryLabel.Text = FormatSummary(snapshot);
-        _noticeLabel.Text = snapshot.Notice ?? string.Empty;
-        _noticeLabel.Visible = !string.IsNullOrWhiteSpace(snapshot.Notice);
-        _independentAccountButton.Visible =
-            snapshot.Diagnostics.CodexCliAvailable == true;
+        SetTextIfChanged(_summaryLabel, FormatSummary(snapshot));
+        SetTextIfChanged(_noticeLabel, snapshot.Notice ?? string.Empty);
+        var noticeVisible = !string.IsNullOrWhiteSpace(snapshot.Notice);
+        if (_noticeLabel.Visible != noticeVisible)
+        {
+            _noticeLabel.Visible = noticeVisible;
+        }
+
+        var independentAccountVisible = snapshot.Diagnostics.CodexCliAvailable == true;
+        if (_independentAccountButton.Visible != independentAccountVisible)
+        {
+            _independentAccountButton.Visible = independentAccountVisible;
+        }
+
+        var accounts = snapshot.Accounts ?? Array.Empty<QuotaAccountSnapshot>();
+        var now = DateTimeOffset.Now;
+        var desiredCards = new List<AccountFleetCard>(accounts.Count);
+        var desiredProfileIds = accounts
+            .Select(account => account.Profile.ProfileId)
+            .ToHashSet();
+        var cardsToRemove = _cards
+            .Where(card => !desiredProfileIds.Contains(card.ProfileId))
+            .ToArray();
+        var structureChanged = cardsToRemove.Length > 0;
+
+        for (var index = 0; index < accounts.Count; index++)
+        {
+            var account = accounts[index];
+            if (!_cardsByProfileId.TryGetValue(account.Profile.ProfileId, out var card))
+            {
+                card = new AccountFleetCard(
+                    account,
+                    AccountFleetPresentation.GetCardColor(index),
+                    now);
+                card.DetailRequested += Card_DetailRequested;
+                _cardsByProfileId.Add(account.Profile.ProfileId, card);
+                structureChanged = true;
+            }
+            else
+            {
+                card.Update(
+                    account,
+                    AccountFleetPresentation.GetCardColor(index),
+                    now);
+            }
+
+            desiredCards.Add(card);
+        }
+
+        var orderChanged = _cards.Count != desiredCards.Count ||
+                           _cards.Zip(desiredCards).Any(pair => pair.First != pair.Second);
+        if (!structureChanged && !orderChanged)
+        {
+            return;
+        }
 
         _cardsPanel.SuspendLayout();
         try
         {
-            foreach (var card in _cards)
+            foreach (var card in cardsToRemove)
             {
+                _cardsByProfileId.Remove(card.ProfileId);
+                _cardsPanel.Controls.Remove(card);
                 card.Dispose();
             }
 
-            _cards.Clear();
-            _cardsPanel.Controls.Clear();
-            var accounts = snapshot.Accounts ?? Array.Empty<QuotaAccountSnapshot>();
-            for (var index = 0; index < accounts.Count; index++)
+            foreach (var card in desiredCards)
             {
-                var account = accounts[index];
-                var card = new AccountFleetCard(
-                    account,
-                    AccountFleetPresentation.GetCardColor(index),
-                    DateTimeOffset.Now);
-                var accountIndex = index;
-                card.DetailRequested += (_, _) => ShowAccountDetails(
-                    account,
-                    accountIndex > 0,
-                    accountIndex < accounts.Count - 1);
-                _cards.Add(card);
-                _cardsPanel.Controls.Add(card);
+                if (card.Parent != _cardsPanel)
+                {
+                    _cardsPanel.Controls.Add(card);
+                }
             }
 
-            UiStyles.ApplyControlTree(this);
-            foreach (var card in _cards)
+            for (var index = 0; index < desiredCards.Count; index++)
             {
-                card.ApplyAccountFleetStyle();
+                if (_cardsPanel.Controls.GetChildIndex(desiredCards[index]) != index)
+                {
+                    _cardsPanel.Controls.SetChildIndex(desiredCards[index], index);
+                }
             }
+
+            _cards.Clear();
+            _cards.AddRange(desiredCards);
         }
         finally
         {
             _cardsPanel.ResumeLayout();
+        }
+    }
+
+    private void Card_DetailRequested(object? sender, EventArgs e)
+    {
+        if (sender is not AccountFleetCard card)
+        {
+            return;
+        }
+
+        var accountIndex = _cards.IndexOf(card);
+        if (accountIndex < 0)
+        {
+            return;
+        }
+
+        ShowAccountDetails(
+            card.Account,
+            accountIndex > 0,
+            accountIndex < _cards.Count - 1);
+    }
+
+    private static void SetTextIfChanged(Label label, string text)
+    {
+        if (!string.Equals(label.Text, text, StringComparison.Ordinal))
+        {
+            label.Text = text;
         }
     }
 
@@ -290,9 +364,9 @@ public sealed class AccountFleetView : UserControl
         }
 
         UiStyles.ApplyControlTree(this);
-        if (_lastSnapshot is not null)
+        foreach (var card in _cards)
         {
-            Render(_lastSnapshot);
+            card.ApplyAccountFleetStyle();
         }
     }
 
@@ -308,6 +382,7 @@ public sealed class AccountFleetView : UserControl
             }
 
             _cards.Clear();
+            _cardsByProfileId.Clear();
         }
 
         base.Dispose(disposing);

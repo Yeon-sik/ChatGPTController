@@ -321,10 +321,13 @@ internal sealed class AccountFleetCard : Panel
 {
     private const int CardSize = 272;
     private const int CornerRadius = 18;
-    private readonly QuotaAccountSnapshot _account;
-    private readonly Color _cardColor;
-    private readonly bool _isStale;
+    private QuotaAccountSnapshot _account;
+    private Color _cardColor;
+    private bool _isStale;
+    private readonly Label _nameLabel;
     private readonly Label _statusLabel;
+    private readonly Label _creditCountLabel;
+    private readonly Label _creditExpiryLabel;
     private readonly QuotaCardBlock _fiveHourBlock;
     private readonly QuotaCardBlock _weeklyBlock;
 
@@ -364,7 +367,7 @@ internal sealed class AccountFleetCard : Panel
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var nameLabel = new Label
+        _nameLabel = new Label
         {
             AutoEllipsis = true,
             BackColor = Color.Transparent,
@@ -389,17 +392,12 @@ internal sealed class AccountFleetCard : Panel
         };
         creditPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
         creditPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-        var creditCount = CreateLabel(UiTheme.SmallSemiboldFont);
-        creditCount.Text = "Reset Credit · " +
-            AccountFleetPresentation.FormatCreditCount(account.ResetCredits, _isStale);
-        var creditExpiry = CreateLabel(UiTheme.SmallFont);
-        creditExpiry.Text = AccountFleetPresentation.FormatNearestCreditExpiry(
-            account.ResetCredits,
-            _isStale);
-        creditPanel.Controls.Add(creditCount, 0, 0);
-        creditPanel.Controls.Add(creditExpiry, 0, 1);
+        _creditCountLabel = CreateLabel(UiTheme.SmallSemiboldFont);
+        _creditExpiryLabel = CreateLabel(UiTheme.SmallFont);
+        creditPanel.Controls.Add(_creditCountLabel, 0, 0);
+        creditPanel.Controls.Add(_creditExpiryLabel, 0, 1);
 
-        root.Controls.Add(nameLabel, 0, 0);
+        root.Controls.Add(_nameLabel, 0, 0);
         root.Controls.Add(_statusLabel, 0, 1);
         root.Controls.Add(_fiveHourBlock, 0, 2);
         root.Controls.Add(_weeklyBlock, 0, 3);
@@ -407,19 +405,75 @@ internal sealed class AccountFleetCard : Panel
         Controls.Add(root);
 
         WireDetailClick(this);
-        UpdateCountdown(now);
+        Update(account, cardColor, now);
         ApplyAccountFleetStyle();
     }
 
     public event EventHandler? DetailRequested;
 
+    public Guid ProfileId => _account.Profile.ProfileId;
+
+    public QuotaAccountSnapshot Account => _account;
+
+    public void Update(
+        QuotaAccountSnapshot account,
+        Color cardColor,
+        DateTimeOffset now)
+    {
+        _account = account;
+        _isStale = AccountFleetPresentation.IsStaleForDisplay(account);
+        SetCardColor(cardColor);
+
+        var displayName = AccountFleetPresentation.GetDisplayName(account);
+        SetTextIfChanged(_nameLabel, displayName);
+        AccessibleName = $"{displayName} 계정 카드";
+        UpdateCountdown(now);
+        _fiveHourBlock.Render(account.FiveHour, now, _isStale);
+        _weeklyBlock.Render(account.Weekly, now, _isStale);
+        SetTextIfChanged(
+            _creditCountLabel,
+            "Reset Credit · " +
+            AccountFleetPresentation.FormatCreditCount(account.ResetCredits, _isStale));
+        SetTextIfChanged(
+            _creditExpiryLabel,
+            AccountFleetPresentation.FormatNearestCreditExpiry(
+                account.ResetCredits,
+                _isStale));
+    }
+
     public void UpdateCountdown(DateTimeOffset now)
     {
         var status = AccountFleetPresentation.FormatShortStatus(_account, now);
-        _statusLabel.Text = $"상태 · {status}";
-        AccessibleDescription = status;
-        _fiveHourBlock.Render(_account.FiveHour, now, _isStale);
-        _weeklyBlock.Render(_account.Weekly, now, _isStale);
+        SetTextIfChanged(_statusLabel, $"상태 · {status}");
+        if (!string.Equals(AccessibleDescription, status, StringComparison.Ordinal))
+        {
+            AccessibleDescription = status;
+        }
+
+        _fiveHourBlock.UpdateResetState(_account.FiveHour, now, _isStale);
+        _weeklyBlock.UpdateResetState(_account.Weekly, now, _isStale);
+    }
+
+    private void SetCardColor(Color cardColor)
+    {
+        if (_cardColor == cardColor)
+        {
+            return;
+        }
+
+        _cardColor = cardColor;
+        BackColor = cardColor;
+        _fiveHourBlock.SetCardColor(cardColor);
+        _weeklyBlock.SetCardColor(cardColor);
+        Invalidate();
+    }
+
+    private static void SetTextIfChanged(Label label, string text)
+    {
+        if (!string.Equals(label.Text, text, StringComparison.Ordinal))
+        {
+            label.Text = text;
+        }
     }
 
     public void ApplyAccountFleetStyle()
@@ -550,14 +604,37 @@ internal sealed class AccountFleetCard : Panel
             DateTimeOffset now,
             bool isStale)
         {
-            _remainingLabel.Text = AccountFleetPresentation.FormatRemaining(
-                quota,
-                isStale);
+            SetTextIfChanged(
+                _remainingLabel,
+                AccountFleetPresentation.FormatRemaining(quota, isStale));
             _progressBar.Value = AccountFleetPresentation.GetProgressValue(quota);
-            _resetLabel.Text = AccountFleetPresentation.FormatCardReset(
-                quota,
-                now,
-                isStale);
+            UpdateResetState(quota, now, isStale);
+        }
+
+        public void UpdateResetState(
+            QuotaWindowSnapshot? quota,
+            DateTimeOffset now,
+            bool isStale)
+        {
+            SetTextIfChanged(
+                _resetLabel,
+                AccountFleetPresentation.FormatCardReset(quota, now, isStale));
+        }
+
+        public void SetCardColor(Color cardColor)
+        {
+            if (_progressBar.BackColor != cardColor)
+            {
+                _progressBar.BackColor = cardColor;
+            }
+        }
+
+        private static void SetTextIfChanged(Label label, string text)
+        {
+            if (!string.Equals(label.Text, text, StringComparison.Ordinal))
+            {
+                label.Text = text;
+            }
         }
     }
 }
@@ -571,7 +648,13 @@ internal sealed class AccountQuotaProgressBar : Control
         get => _value;
         set
         {
-            _value = value is null ? null : Math.Clamp(value.Value, 0, 100);
+            int? normalized = value is null ? null : Math.Clamp(value.Value, 0, 100);
+            if (_value == normalized)
+            {
+                return;
+            }
+
+            _value = normalized;
             AccessibleDescription = _value is { } percent
                 ? $"잔여 {percent}%"
                 : "잔여량 정보 없음";

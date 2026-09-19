@@ -787,6 +787,24 @@ try
             officialAccount.FiveHour?.WindowDurationMins == 300 &&
             officialAccount.Weekly?.WindowDurationMins == 10080,
             "fleet snapshot exposes duration-classified five-hour and weekly quotas");
+        var pollStatuses = new List<AccountFleetStatus>();
+        fleetCoordinator.SnapshotChanged += (_, snapshot) =>
+        {
+            var account = snapshot.Accounts.SingleOrDefault(
+                item => item.Profile.ProfileId == profileOne.ProfileId);
+            if (account is not null)
+            {
+                pollStatuses.Add(account.Status);
+            }
+        };
+        await fleetCoordinator.RefreshAsync();
+        Check(
+            pollStatuses.Count >= 2 &&
+            pollStatuses.All(status => status != AccountFleetStatus.Connecting) &&
+            fleetCoordinator.Current.Accounts.Single(
+                account => account.Profile.ProfileId == profileOne.ProfileId).Status ==
+                AccountFleetStatus.Connected,
+            "background quota polling preserves a connected account until a real result arrives");
     }
 
     var resetCreditSemanticRoot = Path.Combine(
@@ -3120,6 +3138,55 @@ var fleetCardRendered = await StaTest.RunAsync(() =>
 Check(
     fleetCardRendered,
     "account fleet card renders square quota summary and keeps actions out of the card");
+
+var fleetCardReuse = await StaTest.RunAsync(() =>
+{
+    using var view = new AccountFleetView();
+    var profileId = Guid.NewGuid();
+    var initial = new QuotaAccountSnapshot
+    {
+        Profile = new CodexAccountProfile
+        {
+            ProfileId = profileId,
+            DisplayName = "Reusable account"
+        },
+        FiveHour = new QuotaWindowSnapshot
+        {
+            Kind = QuotaWindowKind.FiveHour,
+            RemainingPercent = 80,
+            ResetTimingState = QuotaResetTimingState.Exact,
+            ResetsAt = DateTimeOffset.Now.AddHours(1)
+        },
+        Status = AccountFleetStatus.Connected
+    };
+    view.Render(new AccountFleetSnapshot { Accounts = [initial] });
+    var firstCard = Descendants(view)
+        .Single(control => control.AccessibleRole == AccessibleRole.PushButton);
+    var firstDescendantCount = Descendants(firstCard).Count();
+
+    view.Render(new AccountFleetSnapshot
+    {
+        Accounts =
+        [
+            initial with
+            {
+                FiveHour = initial.FiveHour with { RemainingPercent = 79 }
+            }
+        ]
+    });
+    var secondCard = Descendants(view)
+        .Single(control => control.AccessibleRole == AccessibleRole.PushButton);
+    var labels = Descendants(secondCard)
+        .OfType<Label>()
+        .Select(label => label.Text)
+        .ToArray();
+    return ReferenceEquals(firstCard, secondCard) &&
+           firstDescendantCount == Descendants(secondCard).Count() &&
+           labels.Contains("잔여 79%");
+});
+Check(
+    fleetCardReuse,
+    "account fleet reuses the ProfileId card and updates only changed values");
 
 var staleFleetCardRendered = await StaTest.RunAsync(() =>
 {

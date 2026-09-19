@@ -227,10 +227,10 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
             var now = _nowProvider();
             _lastError = null;
             _notice = null;
-            Publish(BuildSnapshot(
-                profiles,
-                now,
-                useConnectingStatus: true));
+            // Keep the last successful account snapshot visible while the
+            // background read is in flight. A transient Connecting status is
+            // not an authentication result and makes the UI flicker.
+            Publish(BuildSnapshot(profiles, now));
 
             if (profiles.Count == 0)
             {
@@ -963,8 +963,7 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
 
     private AccountFleetSnapshot BuildSnapshot(
         IReadOnlyList<CodexAccountProfile> profiles,
-        DateTimeOffset now,
-        bool useConnectingStatus = false)
+        DateTimeOffset now)
     {
         var accounts = profiles
             .Select(profile =>
@@ -988,19 +987,6 @@ public sealed class MultiAccountQuotaCoordinator : IAsyncDisposable
                         IsStale = true
                     };
                 }
-                else if (useConnectingStatus && !snapshot.IsStale)
-                {
-                    snapshot = snapshot with
-                    {
-                        Status = profile.IsPending
-                            ? AccountFleetStatus.PendingLogin
-                            : AccountFleetStatus.Connecting,
-                        StatusDetail = profile.IsPending
-                            ? snapshot.StatusDetail ?? "Codex 로그인 대기"
-                            : "계정 quota 조회 중"
-                    };
-                }
-
                 return snapshot;
             })
             .ToArray();
