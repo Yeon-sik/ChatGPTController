@@ -139,6 +139,113 @@ class MobileAuthLifecycleTest {
     }
 
     @Test
+    fun expiredRefreshRemovesSessionAndNextQueryRequiresLogin() = runTest {
+        assertTerminalRefreshClearsSession(
+            DirectHttpResponse(400, """{"error":{"code":"refresh_token_expired"}}"""),
+            MobileAuthFailureKind.Expired,
+        )
+    }
+
+    @Test
+    fun reusedRefreshRemovesSessionAndNextQueryRequiresLogin() = runTest {
+        assertTerminalRefreshClearsSession(
+            DirectHttpResponse(400, """{"error":{"code":"refresh_token_reused"}}"""),
+            MobileAuthFailureKind.ReusedOrExhausted,
+        )
+    }
+
+    @Test
+    fun revokedRefreshRemovesSessionAndNextQueryRequiresLogin() = runTest {
+        assertTerminalRefreshClearsSession(
+            DirectHttpResponse(400, """{"error":{"code":"refresh_token_invalidated"}}"""),
+            MobileAuthFailureKind.Revoked,
+        )
+    }
+
+    @Test
+    fun invalidGrantRemovesSessionAndNextQueryRequiresLogin() = runTest {
+        assertTerminalRefreshClearsSession(
+            DirectHttpResponse(400, """{"error":"invalid_grant"}"""),
+            MobileAuthFailureKind.InvalidGrant,
+        )
+    }
+
+    @Test
+    fun accountMismatchRemovesSessionAndNextQueryRequiresLogin() = runTest {
+        val mismatchedIdToken = idToken("other-fixture-account")
+        val engine = FakeHttpEngine(
+            DirectHttpResponse(
+                200,
+                """{"id_token":"$mismatchedIdToken","access_token":"${accessToken(1900000600)}","refresh_token":"refresh-v2"}""",
+            ),
+        )
+        val coordinator = coordinatorFor(engine)
+
+        val result = coordinator.refreshSession()
+
+        val failure = assertNotNull(result.failure)
+        assertEquals(MobileAuthFailureKind.AccountMismatch, failure.kind)
+        assertTrue(failure.requiresReauthentication)
+        assertFalse(coordinator.hasSession())
+        assertNull(coordinator.currentSession())
+
+        val query = coordinator.queryAccountFleet()
+        assertEquals(MobileAuthFailureKind.MissingSession, assertNotNull(query.authFailure).kind)
+        assertEquals("login is required", query.authFailure?.safeMessage)
+        assertNull(query.snapshot)
+        assertEquals(1, engine.requests.size)
+    }
+
+    @Test
+    fun transportRefreshFailureKeepsCurrentSession() = runTest {
+        val engine = object : DirectHttpEngine {
+            override suspend fun execute(request: DirectHttpRequest): DirectHttpResponse {
+                throw IllegalStateException("fixture-transport")
+            }
+        }
+        val coordinator = coordinatorFor(engine)
+
+        val result = coordinator.refreshSession()
+
+        val failure = assertNotNull(result.failure)
+        assertEquals(MobileAuthFailureKind.Transport, failure.kind)
+        assertFalse(failure.requiresReauthentication)
+        assertTrue(coordinator.hasSession())
+        assertEquals("refresh-v1", coordinator.currentSession()?.refreshToken)
+    }
+
+    @Test
+    fun coordinatorRefreshKeepsRotatedSession() = runTest {
+        val rotated = accessToken(1900000700)
+        val engine = FakeHttpEngine(
+            DirectHttpResponse(
+                200,
+                """{"access_token":"$rotated","refresh_token":"refresh-v2"}""",
+            ),
+        )
+        val coordinator = coordinatorFor(engine)
+
+        val result = coordinator.refreshSession()
+
+        assertTrue(result.succeeded)
+        assertTrue(coordinator.hasSession())
+        assertEquals(rotated, coordinator.currentSession()?.accessToken)
+        assertEquals("refresh-v2", coordinator.currentSession()?.refreshToken)
+    }
+
+    @Test
+    fun non400InvalidGrantRemainsTransientLikeCodex() {
+        val failure = MobileAuthFailure.fromHttp(
+            endpoint = MobileAuthEndpoint.TokenRefresh,
+            statusCode = 503,
+            errorCode = "invalid_grant",
+        )
+
+        assertEquals(MobileAuthFailureKind.HttpNonSuccess, failure.kind)
+        assertFalse(failure.requiresReauthentication)
+    }
+
+    @Test
     fun usage401RefreshesOnceAndRetriesWithRotatedAccessToken() = runTest {
         val rotated = accessToken(1900000300)
         val engine = FakeHttpEngine(
@@ -169,6 +276,11 @@ class MobileAuthLifecycleTest {
 
         assertEquals(MobileAuthFailureKind.Expired, assertNotNull(result.authFailure).kind)
         assertEquals(2, engine.requests.size)
+        assertFalse(coordinator.hasSession())
+        assertEquals(
+            MobileAuthFailureKind.MissingSession,
+            assertNotNull(coordinator.queryAccountFleet().authFailure).kind,
+        )
     }
 
     @Test
@@ -238,6 +350,28 @@ class MobileAuthLifecycleTest {
 
         assertEquals(MobileAuthFailureKind.AccountIdMissing, assertNotNull(result.failure).kind)
         assertNull(result.session)
+    }
+
+    private suspend fun assertTerminalRefreshClearsSession(
+        response: DirectHttpResponse,
+        expected: MobileAuthFailureKind,
+    ) {
+        val engine = FakeHttpEngine(response)
+        val coordinator = coordinatorFor(engine)
+
+        val result = coordinator.refreshSession()
+
+        val failure = assertNotNull(result.failure)
+        assertEquals(expected, failure.kind)
+        assertTrue(failure.requiresReauthentication)
+        assertFalse(coordinator.hasSession())
+        assertNull(coordinator.currentSession())
+
+        val query = coordinator.queryAccountFleet()
+        assertEquals(MobileAuthFailureKind.MissingSession, assertNotNull(query.authFailure).kind)
+        assertEquals("login is required", query.authFailure?.safeMessage)
+        assertNull(query.snapshot)
+        assertEquals(1, engine.requests.size)
     }
 
     private suspend fun assertRefreshFailure(code: String, expected: MobileAuthFailureKind) {

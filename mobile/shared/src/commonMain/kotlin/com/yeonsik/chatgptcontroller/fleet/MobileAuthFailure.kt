@@ -42,6 +42,27 @@ public class MobileAuthFailure(
             MobileAuthFailureKind.Unknown -> "authentication failed; sign in again"
         }
 
+    /**
+     * Whether the current in-memory session must be discarded before another query.
+     *
+     * This follows the refresh failure boundary used by the current Codex auth
+     * manager: known credential/identity terminal failures and HTTP 401 are not
+     * retried with the current session, while transport and other HTTP failures
+     * remain recoverable.
+     */
+    public val requiresReauthentication: Boolean
+        get() = when (kind) {
+            MobileAuthFailureKind.Expired,
+            MobileAuthFailureKind.ReusedOrExhausted,
+            MobileAuthFailureKind.Revoked,
+            MobileAuthFailureKind.InvalidGrant,
+            MobileAuthFailureKind.AccountMismatch,
+            MobileAuthFailureKind.InvalidIdentityToken,
+            MobileAuthFailureKind.AccountIdMissing -> true
+            MobileAuthFailureKind.HttpNonSuccess -> statusCode == 401
+            else -> false
+        }
+
     override fun toString(): String =
         "MobileAuthFailure(endpoint=$endpoint, kind=$kind, statusCode=$statusCode)"
 
@@ -58,11 +79,11 @@ public class MobileAuthFailure(
             errorCode: String?,
         ): MobileAuthFailure {
             val normalized = errorCode?.trim()?.lowercase()
-            val kind = when (normalized) {
-                "refresh_token_expired" -> MobileAuthFailureKind.Expired
-                "refresh_token_reused" -> MobileAuthFailureKind.ReusedOrExhausted
-                "refresh_token_invalidated" -> MobileAuthFailureKind.Revoked
-                "invalid_grant" -> MobileAuthFailureKind.InvalidGrant
+            val kind = when {
+                normalized == "refresh_token_expired" -> MobileAuthFailureKind.Expired
+                normalized == "refresh_token_reused" -> MobileAuthFailureKind.ReusedOrExhausted
+                normalized == "refresh_token_invalidated" -> MobileAuthFailureKind.Revoked
+                normalized == "invalid_grant" && statusCode == 400 -> MobileAuthFailureKind.InvalidGrant
                 else -> MobileAuthFailureKind.HttpNonSuccess
             }
             return MobileAuthFailure(endpoint, kind, statusCode)
