@@ -34,12 +34,12 @@ class MainActivity : Activity() {
         }
 
         val tokenInput = EditText(this).apply {
-            hint = "Access token (memory only)"
+            hint = "Paste the access token here"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
         }
         val accountInput = EditText(this).apply {
-            hint = "ChatGPT account id (memory only)"
+            hint = "Paste the ChatGPT account ID here"
             inputType = InputType.TYPE_CLASS_TEXT
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
         }
@@ -65,7 +65,17 @@ class MainActivity : Activity() {
                 text = "Account Fleet M0 Direct Query"
                 textSize = 20f
             })
+            addView(TextView(this@MainActivity).apply {
+                text = "1. Access token (memory only, not saved)"
+                textSize = 16f
+                setPadding(0, 24, 0, 8)
+            }, matchParentWrapContent())
             addView(tokenInput, matchParentWrapContent())
+            addView(TextView(this@MainActivity).apply {
+                text = "2. ChatGPT account ID (not email; memory only)"
+                textSize = 16f
+                setPadding(0, 24, 0, 8)
+            }, matchParentWrapContent())
             addView(accountInput, matchParentWrapContent())
             addView(queryButton, matchParentWrapContent())
             addView(status, matchParentWrapContent())
