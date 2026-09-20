@@ -7,3 +7,8 @@ dist-fixed*/
 *.user
 *.suo
 *.log
+
+# Kotlin Multiplatform mobile PoC build output.
+mobile/.gradle/
+mobile/**/build/
+mobile/local.properties
