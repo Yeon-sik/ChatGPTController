@@ -590,8 +590,33 @@ public sealed class AccountRegistry
 
     private static bool DeleteDirectory(string path)
     {
+        ClearReadOnlyAttributes(path);
         Directory.Delete(path, recursive: true);
         return true;
+    }
+
+    private static void ClearReadOnlyAttributes(string rootPath)
+    {
+        SetWritableIfReadOnly(rootPath);
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(
+                     rootPath,
+                     "*",
+                     SearchOption.AllDirectories))
+        {
+            SetWritableIfReadOnly(entry);
+        }
+    }
+
+    private static void SetWritableIfReadOnly(string path)
+    {
+        var attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReadOnly) != 0)
+        {
+            File.SetAttributes(
+                path,
+                attributes & ~FileAttributes.ReadOnly);
+        }
     }
 
     private static bool IsRegistryStorageFailure(Exception exception) =>

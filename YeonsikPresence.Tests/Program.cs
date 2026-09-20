@@ -1449,6 +1449,59 @@ try
         }
     }
 
+    var readOnlyRemovalRoot = Path.Combine(
+        Path.GetTempPath(),
+        $"YeonsikPresence-account-fleet-readonly-removal-{Guid.NewGuid():N}");
+    var readOnlyPackFile = Path.Combine(
+        readOnlyRemovalRoot,
+        "placeholder.idx");
+    try
+    {
+        var readOnlyRegistry = new AccountRegistry(readOnlyRemovalRoot);
+        var readOnlyProfile = readOnlyRegistry.CreatePendingProfile();
+        readOnlyPackFile = Path.Combine(
+            readOnlyProfile.CodexHomePath,
+            ".tmp",
+            "plugins-clone-test",
+            ".git",
+            "objects",
+            "pack",
+            "pack-test.idx");
+        Directory.CreateDirectory(Path.GetDirectoryName(readOnlyPackFile)!);
+        await File.WriteAllTextAsync(readOnlyPackFile, "pack");
+        File.SetAttributes(
+            readOnlyPackFile,
+            File.GetAttributes(readOnlyPackFile) | FileAttributes.ReadOnly);
+
+        await using (var readOnlyCoordinator =
+                     new MultiAccountQuotaCoordinator(
+                         readOnlyRegistry,
+                         quotaReader: null))
+        {
+            var readOnlyResult = await readOnlyCoordinator.RemoveAccountAsync(
+                readOnlyProfile.ProfileId);
+            Check(
+                readOnlyResult.Succeeded &&
+                readOnlyResult.HomeDeletionConfirmed &&
+                readOnlyRegistry.Find(readOnlyProfile.ProfileId) is null &&
+                !readOnlyRegistry.IsRemovalPending(readOnlyProfile.ProfileId) &&
+                !Directory.Exists(readOnlyProfile.CodexHomePath),
+                "account removal clears read-only Git pack attributes before deleting its CODEX_HOME");
+        }
+    }
+    finally
+    {
+        if (File.Exists(readOnlyPackFile))
+        {
+            File.SetAttributes(readOnlyPackFile, FileAttributes.Normal);
+        }
+
+        if (Directory.Exists(readOnlyRemovalRoot))
+        {
+            Directory.Delete(readOnlyRemovalRoot, recursive: true);
+        }
+    }
+
     var cleanupFailureRoot = Path.Combine(
         Path.GetTempPath(),
         $"YeonsikPresence-account-fleet-cleanup-failure-{Guid.NewGuid():N}");
