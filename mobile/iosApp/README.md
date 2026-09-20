@@ -1,10 +1,11 @@
-# iOS M0 shell
+# iOS M1 auth lifecycle shell
 
-iosApp contains the DEBUG-only SwiftUI input shell. The shared KMP framework
-is named FleetShared; a macOS/Xcode host should generate or attach that
-framework from :shared and add it to the Xcode target.
+iosApp contains the DEBUG-only SwiftUI device-code login shell. The shared KMP
+framework is named FleetShared; a macOS/Xcode host should generate or attach
+that framework from :shared and add it to the Xcode target.
 
-The view keeps both fields in SwiftUI memory only, clears them on disappearance,
-does not use Keychain/UserDefaults/files, and does not print request or response
-data. M0 does not include auth refresh, credential import, persistence, or
-background refresh.
+The view uses MobileAuthCoordinator for device-code login, refresh, and the
+Account Fleet query. OAuth session values remain in memory only, and the view
+does not use Keychain, UserDefaults, files, or request/response logging. The
+current Windows host has no macOS/Xcode runtime, so iOS runtime verification
+pending.

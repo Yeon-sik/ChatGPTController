@@ -2,6 +2,8 @@ package com.yeonsik.chatgptcontroller.fleet
 
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.suspendCancellableCoroutine
 import platform.Foundation.NSData
 import platform.Foundation.NSError
@@ -16,6 +18,7 @@ import platform.Foundation.NSURLSessionConfiguration
 import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.create
 import platform.Foundation.dataTaskWithRequest
+import platform.Foundation.setHTTPBody
 import platform.Foundation.setHTTPMethod
 import platform.Foundation.setHTTPShouldHandleCookies
 import platform.Foundation.setValue
@@ -35,6 +38,7 @@ private class IosDirectHttpEngine : DirectHttpEngine {
             nativeRequest.setHTTPMethod(request.method)
             nativeRequest.setCachePolicy(NSURLRequestReloadIgnoringLocalCacheData)
             nativeRequest.setHTTPShouldHandleCookies(false)
+            request.body?.let { nativeRequest.setHTTPBody(it.asUtf8Data()) }
             request.headers.forEach { (name, value) ->
                 nativeRequest.setValue(value, forHTTPHeaderField = name)
             }
@@ -67,4 +71,15 @@ private fun NSData?.asUtf8String(): String {
         return ""
     }
     return NSString.create(this, NSUTF8StringEncoding) as String
+}
+
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+private fun String.asUtf8Data(): NSData {
+    val bytes = encodeToByteArray()
+    if (bytes.isEmpty()) {
+        return NSData()
+    }
+    return bytes.usePinned { pinned ->
+        NSData.create(bytes = pinned.addressOf(0), length = bytes.size.toULong())
+    }
 }

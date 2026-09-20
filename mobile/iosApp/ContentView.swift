@@ -1,56 +1,98 @@
 import SwiftUI
+import UIKit
 import FleetShared
 
 struct ContentView: View {
     #if DEBUG
-    @State private var accessToken = ""
-    @State private var accountId = ""
-    @State private var status = "Ready. Credentials are not stored."
+    @State private var coordinator = MobileAuthCoordinator()
+    @State private var verificationUrl = ""
+    @State private var userCode = ""
+    @State private var status = "Ready. Sign in with ChatGPT device code."
     #endif
 
     var body: some View {
         #if DEBUG
         Form {
-            Section("Account Fleet M0 Direct Query") {
-                SecureField("Access token (memory only)", text: $accessToken)
-                TextField("ChatGPT account id (memory only)", text: $accountId)
-                Button("Query Account Fleet") {
-                    query()
+            Section("Account Fleet M1 Auth Lifecycle") {
+                Button("ChatGPT 계정 로그인") {
+                    beginLogin()
+                }
+                if !verificationUrl.isEmpty {
+                    Text("Verification URL")
+                    Text(verificationUrl).font(.footnote).textSelection(.enabled)
+                    Text("One-time code: \(userCode)").font(.headline)
+                }
+                Button("Account Fleet 조회") {
+                    queryFleet()
+                }
+                Button("Refresh 후 Account Fleet 조회") {
+                    refreshAndQuery()
                 }
                 Text(status)
             }
         }
-        .onDisappear {
-            accessToken = ""
-            accountId = ""
-        }
         #else
-        Text("M0 debug screen disabled")
+        Text("M1 debug screen disabled")
         #endif
     }
 
     #if DEBUG
-    private func query() {
-        guard !accessToken.isEmpty, !accountId.isEmpty else {
-            status = "Both runtime fields are required."
-            return
-        }
-
-        status = "Querying..."
-        let credential = EphemeralFleetCredential(
-            accessToken: accessToken,
-            accountId: accountId
-        )
-        let client = DirectUsageClient()
-        client.query(credential: credential, previous: nil) { result, error in
+    private func beginLogin() {
+        status = "Requesting device code..."
+        coordinator.beginDeviceCodeLogin { result, error in
             DispatchQueue.main.async {
-                if error != nil {
-                    status = "Query failed"
-                } else if result != nil {
-                    status = "Query completed. Shared snapshot received."
-                } else {
-                    status = "Query returned no result"
+                guard let result, let authorization = result.authorization else {
+                    status = "Login failed: \(result?.failure?.safeMessage ?? "unknown authentication error")"
+                    return
                 }
+                verificationUrl = authorization.verificationUrl
+                userCode = authorization.userCode
+                if let url = URL(string: authorization.verificationUrl) {
+                    UIApplication.shared.open(url)
+                }
+                status = "Browser opened. Approve the code; polling is running..."
+                coordinator.completeDeviceCodeLogin(authorization: authorization) { completed, _ in
+                    DispatchQueue.main.async {
+                        guard let completed, completed.succeeded else {
+                            status = "Login failed: \(completed?.failure?.safeMessage ?? "unknown authentication error")"
+                            return
+                        }
+                        status = "Login succeeded. Querying Account Fleet..."
+                        queryFleet()
+                    }
+                }
+            }
+        }
+    }
+
+    private func queryFleet() {
+        status = "Querying Account Fleet..."
+        coordinator.queryAccountFleet { result, _ in
+            DispatchQueue.main.async {
+                guard let result else {
+                    status = "Query failed"
+                    return
+                }
+                if result.succeeded {
+                    status = "Query succeeded. Fleet snapshot received."
+                } else if let authFailure = result.authFailure {
+                    status = "Auth failed: \(authFailure.safeMessage)"
+                } else {
+                    status = "Query failed: \(result.usageFailure?.safeMessage ?? "unknown query error")"
+                }
+            }
+        }
+    }
+
+    private func refreshAndQuery() {
+        status = "Refreshing OAuth session..."
+        coordinator.refreshSession { result, _ in
+            DispatchQueue.main.async {
+                guard let result, result.succeeded else {
+                    status = "Refresh failed: \(result?.failure?.safeMessage ?? "unknown authentication error")"
+                    return
+                }
+                queryFleet()
             }
         }
     }
