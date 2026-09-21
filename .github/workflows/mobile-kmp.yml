@@ -1,0 +1,42 @@
+name: Validate Mobile Account Fleet
+
+on:
+  pull_request:
+    paths:
+      - "mobile/**"
+      - ".github/workflows/mobile-kmp.yml"
+  push:
+    paths:
+      - "mobile/**"
+      - ".github/workflows/mobile-kmp.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-kmp-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Validate common tests and Android debug build
+        working-directory: mobile
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :shared:jvmTest :shared:compileDebugKotlinAndroid :androidApp:assembleDebug

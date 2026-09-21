@@ -8,6 +8,7 @@ public class DirectHttpRequest(
     public val method: String,
     public val url: String,
     headers: Map<String, String>,
+    public val body: String? = null,
 ) {
     public val headers: Map<String, String> = headers.toMap()
 

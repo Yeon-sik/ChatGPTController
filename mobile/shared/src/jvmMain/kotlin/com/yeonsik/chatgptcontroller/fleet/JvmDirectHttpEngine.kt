@@ -14,10 +14,14 @@ private class JvmDirectHttpEngine : DirectHttpEngine {
             readTimeout = 15_000
             useCaches = false
             instanceFollowRedirects = false
+            doOutput = request.body != null
             request.headers.forEach { (name, value) -> setRequestProperty(name, value) }
         }
 
         return try {
+            request.body?.encodeToByteArray()?.let { body ->
+                connection.outputStream.use { output -> output.write(body) }
+            }
             val statusCode = connection.responseCode
             val stream = if (statusCode in 200..299) {
                 connection.inputStream
