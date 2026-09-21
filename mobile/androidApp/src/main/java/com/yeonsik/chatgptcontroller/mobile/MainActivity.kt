@@ -4,10 +4,12 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -139,7 +141,34 @@ class MainActivity : Activity() {
         }
         root.addView(statusText, matchParentWrapContent())
 
-        return ScrollView(this).apply { addView(root) }
+        val scroll = ScrollView(this).apply { addView(root) }
+        applySystemBarInsets(scroll)
+        return scroll
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applySystemBarInsets(view: View) {
+        val initialLeft = view.paddingLeft
+        val initialTop = view.paddingTop
+        val initialRight = view.paddingRight
+        val initialBottom = view.paddingBottom
+        view.setOnApplyWindowInsetsListener { target, insets ->
+            val bars = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+                )
+            } else {
+                null
+            }
+            target.setPadding(
+                initialLeft + (bars?.left ?: insets.systemWindowInsetLeft),
+                initialTop + (bars?.top ?: insets.systemWindowInsetTop),
+                initialRight + (bars?.right ?: insets.systemWindowInsetRight),
+                initialBottom + (bars?.bottom ?: insets.systemWindowInsetBottom),
+            )
+            insets
+        }
+        view.requestApplyInsets()
     }
 
     private fun showAddAccountDialog() {
