@@ -10,6 +10,7 @@ import android.widget.TextView
 import com.yeonsik.chatgptcontroller.fleet.AndroidBrowserLauncher
 import com.yeonsik.chatgptcontroller.fleet.DeviceCodeAuthorization
 import com.yeonsik.chatgptcontroller.fleet.MobileAuthCoordinator
+import com.yeonsik.chatgptcontroller.fleet.MobileAuthFailure
 import com.yeonsik.chatgptcontroller.fleet.MobileFleetQueryResult
 import com.yeonsik.chatgptcontroller.fleet.FleetQuotaWindow
 import kotlinx.coroutines.CoroutineScope
@@ -27,8 +28,10 @@ class MainActivity : Activity() {
     private var verificationUrlText: TextView? = null
     private var userCodeText: TextView? = null
     private var loginButton: Button? = null
+    private var completeLoginButton: Button? = null
     private var queryButton: Button? = null
     private var refreshButton: Button? = null
+    private var pollingActive = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,6 +56,10 @@ class MainActivity : Activity() {
             setPadding(0, 8, 0, 16)
         }
         val login = Button(this).apply { text = "ChatGPT 계정 로그인" }
+        val complete = Button(this).apply {
+            text = "승인 완료 - 로그인 마무리"
+            isEnabled = false
+        }
         val query = Button(this).apply {
             text = "Account Fleet 조회"
             isEnabled = false
@@ -66,10 +73,12 @@ class MainActivity : Activity() {
         verificationUrlText = verificationUrl
         userCodeText = userCode
         loginButton = login
+        completeLoginButton = complete
         queryButton = query
         refreshButton = refresh
 
         login.setOnClickListener { beginLogin() }
+        complete.setOnClickListener { completeLogin() }
         query.setOnClickListener { queryFleet() }
         refresh.setOnClickListener { refreshAndQuery() }
 
@@ -87,6 +96,7 @@ class MainActivity : Activity() {
             addView(login, matchParentWrapContent())
             addView(verificationUrl, matchParentWrapContent())
             addView(userCode, matchParentWrapContent())
+            addView(complete, matchParentWrapContent())
             addView(query, matchParentWrapContent())
             addView(refresh, matchParentWrapContent())
             addView(status, matchParentWrapContent())
@@ -97,14 +107,16 @@ class MainActivity : Activity() {
     private fun beginLogin() {
         val coordinator = coordinator ?: return
         loginButton?.isEnabled = false
+        completeLoginButton?.isEnabled = false
         queryButton?.isEnabled = false
         refreshButton?.isEnabled = false
+        pollingActive = false
         statusText?.text = "Requesting device code..."
         screenScope.launch {
             val started = coordinator.beginDeviceCodeLogin()
             val authorization = started.authorization
             if (!started.succeeded || authorization == null) {
-                statusText?.text = "Login failed: ${started.failure?.safeMessage ?: "unknown authentication error"}"
+                statusText?.text = formatAuthFailure("Login failed", started.failure)
                 loginButton?.isEnabled = true
                 return@launch
             }
@@ -114,20 +126,47 @@ class MainActivity : Activity() {
             val browserOpened = AndroidBrowserLauncher(this@MainActivity)
                 .open(authorization.verificationUrl)
             statusText?.text = if (browserOpened) {
-                "Browser opened. Approve the code; polling is running..."
+                "Browser opened. Approve the code, then return here; login will continue..."
             } else {
-                "Open the verification URL above. Polling is running..."
+                "Open the verification URL above, then tap 승인 완료."
             }
+            completeLoginButton?.isEnabled = true
+            if (!browserOpened) {
+                return@launch
+            }
+        }
+    }
+
+    private fun completeLogin() {
+        val coordinator = coordinator ?: return
+        val authorization = pendingAuthorization ?: return
+        if (pollingActive) return
+
+        pollingActive = true
+        completeLoginButton?.isEnabled = false
+        statusText?.text = "Checking authorization..."
+        screenScope.launch {
             val completed = coordinator.completeDeviceCodeLogin(authorization)
+            pollingActive = false
             if (!completed.succeeded) {
-                statusText?.text = "Login failed: ${completed.failure?.safeMessage ?: "unknown authentication error"}"
+                statusText?.text = formatAuthFailure("Login failed", completed.failure)
+                completeLoginButton?.isEnabled = true
                 loginButton?.isEnabled = true
                 return@launch
             }
+            pendingAuthorization = null
             statusText?.text = "Login succeeded. Querying Account Fleet..."
+            completeLoginButton?.isEnabled = false
             queryButton?.isEnabled = true
             refreshButton?.isEnabled = true
             queryFleet()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (pendingAuthorization != null && !pollingActive) {
+            completeLogin()
         }
     }
 
@@ -146,7 +185,7 @@ class MainActivity : Activity() {
         screenScope.launch {
             val refreshed = coordinator.refreshSession()
             if (!refreshed.succeeded) {
-                statusText?.text = "Refresh failed: ${refreshed.failure?.safeMessage ?: "unknown authentication error"}"
+                statusText?.text = formatAuthFailure("Refresh failed", refreshed.failure)
                 refreshButton?.isEnabled = true
                 return@launch
             }
@@ -162,10 +201,28 @@ class MainActivity : Activity() {
         } else {
             val authFailure = result.authFailure
             if (authFailure != null) {
-                statusText?.text = "Auth failed: ${authFailure.safeMessage}"
+                statusText?.text = formatAuthFailure("Auth failed", authFailure)
             } else {
                 statusText?.text = "Query failed: ${result.usageFailure?.safeMessage ?: "unknown query error"}"
             }
+        }
+    }
+
+    private fun formatAuthFailure(prefix: String, failure: MobileAuthFailure?): String {
+        if (failure == null) return "$prefix: unknown authentication error"
+        return buildString {
+            append(prefix)
+            append(": ")
+            append(failure.safeMessage)
+            append(" [endpoint=")
+            append(failure.endpoint)
+            append(", kind=")
+            append(failure.kind)
+            failure.statusCode?.let {
+                append(", status=")
+                append(it)
+            }
+            append("]")
         }
     }
 
@@ -204,6 +261,8 @@ class MainActivity : Activity() {
         loginButton = null
         queryButton = null
         refreshButton = null
+        completeLoginButton = null
+        pollingActive = false
         screenScope.cancel()
         super.onDestroy()
     }

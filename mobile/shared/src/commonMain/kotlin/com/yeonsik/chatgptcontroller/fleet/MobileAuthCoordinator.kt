@@ -53,6 +53,8 @@ public class MobileAuthCoordinator(
             val result = tokenRefreshClient.refresh(current)
             if (result.succeeded) {
                 sessionState = result.session
+            } else if (result.failure?.requiresReauthentication == true) {
+                clearSession()
             }
             result
         }
