@@ -1,86 +1,64 @@
-# Mobile Account Fleet M1 Auth Lifecycle PoC
+# Mobile Account Fleet
 
-This is an isolated Kotlin Multiplatform implementation for iOS and Android. It
-does not modify the Windows GPTController project and does not introduce a
-backend.
+Kotlin Multiplatform Android/iOS client for direct ChatGPT Account Fleet usage and reset-credit reads. It has no backend and does not change the Windows GPTController path.
 
-## Contract verified before implementation
+## Authentication and endpoints
 
-The current openai/codex client uses the ChatGPT API base
-https://chatgpt.com/backend-api with:
+The mobile client follows the current `openai/codex` device-code OAuth contract:
 
-- GET /wham/usage
-- GET /wham/rate-limit-reset-credits
-- Authorization: Bearer ...
-- ChatGPT-Account-Id: ...
+- `POST https://auth.openai.com/api/accounts/deviceauth/usercode`
+- poll `POST https://auth.openai.com/api/accounts/deviceauth/token` until authorization completes
+- exchange the authorization code at `POST https://auth.openai.com/oauth/token` with form encoding and PKCE verifier
+- refresh at the same token endpoint with JSON `grant_type=refresh_token`
+- derive `chatgpt_account_id` from the `https://api.openai.com/auth` ID-token claim
 
-The direct HTTP response is snake_case. The usage payload's canonical bucket is
-rate_limit; additional_rate_limits is retained in the DTO but never mapped
-into the Account Fleet 5-hour/weekly snapshot. The reset-credit detail DTO
-does not retain opaque credit IDs.
+Direct Fleet reads use the isolated endpoint catalog in `shared`:
 
-## Codex OAuth flow used by M1
+- `GET https://chatgpt.com/backend-api/wham/usage`
+- `GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits`
+- `Authorization: Bearer ...`
+- `ChatGPT-Account-Id: ...`
 
-M1 follows the current openai/codex device-code and OAuth contracts:
+The canonical `rate_limit` bucket is mapped by server duration (`300` minutes and `10080` minutes). `additional_rate_limits` is not used for the core 5-hour/weekly values. Server timestamps and reset timing state are retained; an unused moving reset timestamp is shown as `NotStartedUnknown`.
 
-- POST /api/accounts/deviceauth/usercode with the Codex client ID.
-- Poll POST /api/accounts/deviceauth/token until authorization completes or
-  the current Codex timeout is reached.
-- Exchange the returned authorization code at POST /oauth/token with
-  grant_type=authorization_code, redirect_uri, and PKCE verifier fields.
-- Derive the ChatGPT account ID from the namespaced ID-token auth claim
-  https://api.openai.com/auth.chatgpt_account_id.
-- Refresh at POST /oauth/token with grant_type=refresh_token.
-- Preserve the current refresh token when a refresh response omits a replacement;
-  replace it when the server returns a new one.
-- Classify the current Codex refresh errors as expired, reused/exhausted,
-  revoked, or invalid grant without retaining response bodies.
+## Secure storage and account isolation
 
-The endpoint strings are isolated in MobileAuthEndpointCatalog so a future
-Codex contract change has one update point.
+Each local profile owns its display name, secure credential, latest non-secret snapshot, and successful-operation timestamps. Profile IDs are locally generated and are not account IDs.
 
-## M1 boundary
+- Android: AES-GCM ciphertext in private preferences; the encryption key is non-exportable Android Keystore material.
+- iOS: Keychain generic-password item.
+- JVM tests: in-memory fake store only.
 
-MobileAuthSession, DeviceCodeAuthClient, TokenRefreshClient, and
-MobileAuthCoordinator keep the single-account session in memory only. The
-DEBUG screens show the verification URL and one-time code, open the system
-browser, poll for completion, and query usage/reset credits without manual
-token input.
+Raw access tokens, refresh tokens, ID tokens, account IDs, response bodies, cookies, and device-code internals are not rendered, logged, serialized into fixtures, or included in exception text. The secure platform store is the only production persistence boundary. Logout/removal clears the mobile credential and the associated profile state.
 
-There is no Keystore, Keychain, SharedPreferences, UserDefaults, file,
-clipboard, analytics, background refresh, account transfer, cookie jar, or
-server fallback. Tokens, account IDs, and response bodies are redacted from
-toString, exceptions, and logs. The session is cleared when the app screen
-is destroyed/disappears.
+Desktop and mobile use independent OAuth sessions. The mobile client never reads, copies, or writes Desktop `auth.json`.
 
-A usage 401 causes at most one refresh and one usage retry. A refresh failure
-returns a safe domain failure and leaves the coordinator requiring login again.
+## Runtime behavior
 
-## Quota mapping boundary
+The foreground UI supports adding, renaming, refreshing, reauthenticating, logging out, and removing accounts. It shows only display names and quota projections. Reset countdowns are calculated locally from the server-provided `resetAt`; no server polling is used for the countdown.
 
-Window classification uses exact server duration: 300 minutes is FiveHour and
-10080 minutes is Weekly. Primary/secondary position is not used. Only the
-canonical rate_limit bucket is mapped. usedPercent, remainingPercent, and
-resetsAt are preserved. An unused bucket whose reset timestamp moves by more
-than 30 seconds between observations becomes NotStartedUnknown; its raw
-observed timestamp is kept only for the next in-memory comparison.
+A usage `401` performs at most one refresh and one usage retry. Successful refresh rotation replaces the stored refresh token when the issuer returns one. Expired, reused/exhausted, revoked, invalid-grant, account-mismatch, and invalid-identity failures require reauthentication. Transport and other retryable failures keep the last snapshot marked stale.
+
+Android `JobScheduler` and iOS `BGAppRefreshTask` request best-effort refresh at a six-hour minimum interval. The OS may defer or skip background work; this is not a guarantee and is not a tight polling loop.
 
 ## Local verification
 
-From mobile/:
+From `mobile/`:
 
-    gradlew.bat :shared:jvmTest
-    gradlew.bat :shared:compileDebugKotlinAndroid :androidApp:assembleDebug
+```text
+gradlew.bat --no-daemon :shared:jvmTest :shared:compileDebugKotlinAndroid :androidApp:assembleDebug
+```
 
-On this Windows checkout, the JVM test worker can fail to load KMP
-common-test classes through the non-ASCII repository path. If that occurs, use
-a temporary ASCII drive mapping for the test command, then remove it:
+On this Windows checkout, Gradle JVM test workers can fail to load KMP test classes through the non-ASCII repository path. If that occurs, use a temporary ASCII drive mapping for the test command:
 
-    subst X: C:\Github\디스코드표시용
-    X:\mobile\gradlew.bat :shared:jvmTest
-    subst X: /d
+```text
+subst X: C:\Github\디스코드표시용
+X:\mobile\gradlew.bat --no-daemon :shared:jvmTest
+subst X: /d
+```
 
-.github/workflows/mobile-kmp.yml runs the common JVM tests, Android shared
-compile, and Android debug assemble on a Linux runner. iOS source is included,
-but this Windows host has no macOS/Xcode runtime, so the required status is:
-iOS runtime verification pending.
+`.github/workflows/mobile-kmp.yml` runs the common JVM tests and Android debug build on Linux. iOS source/Keychain code is included; iOS compile/runtime verification requires macOS/Xcode and must not be reported as passed from this Windows host.
+
+## Security boundary
+
+This repository contains only fake test credentials. Never paste a real token, refresh token, `auth.json`, or account ID into source, fixtures, issue text, screenshots, logs, or commit messages. Device-code values are one-time secrets and must be used only in the browser flow started by this app.

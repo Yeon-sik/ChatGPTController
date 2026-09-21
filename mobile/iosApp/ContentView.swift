@@ -3,98 +3,314 @@ import UIKit
 import FleetShared
 
 struct ContentView: View {
-    #if DEBUG
-    @State private var coordinator = MobileAuthCoordinator()
-    @State private var verificationUrl = ""
-    @State private var userCode = ""
-    @State private var status = "Ready. Sign in with ChatGPT device code."
-    #endif
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var coordinator = MobileFleetRuntime.shared.createCoordinator(context: nil)
+    @State private var snapshot: MobileFleetSnapshot?
+    @State private var status = "계정 복원 중..."
+    @State private var displayName = ""
+    @State private var pendingProfileId: String?
+    @State private var pendingAuthorization: DeviceCodeAuthorization?
+    @State private var loginInProgress = false
+    @State private var accountToRemove: MobileFleetAccount?
+    @State private var accountToRename: MobileFleetAccount?
+    @State private var renameText = ""
 
     var body: some View {
-        #if DEBUG
-        Form {
-            Section("Account Fleet M1 Auth Lifecycle") {
-                Button("ChatGPT 계정 로그인") {
-                    beginLogin()
+        NavigationStack {
+            List {
+                Section("Account Fleet") {
+                    Text("모바일이 독립 OAuth session으로 ChatGPT/Codex 한도를 직접 조회합니다.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    TextField("표시 이름", text: $displayName)
+                    Button("+ 계정 추가") {
+                        beginLogin(existingProfileId: nil)
+                    }
+                    Button("전체 새로고침") {
+                        refreshAll()
+                    }
+                    Text(status)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
-                if !verificationUrl.isEmpty {
-                    Text("Verification URL")
-                    Text(verificationUrl).font(.footnote).textSelection(.enabled)
-                    Text("One-time code: \(userCode)").font(.headline)
-                }
-                Button("Account Fleet 조회") {
-                    queryFleet()
-                }
-                Button("Refresh 후 Account Fleet 조회") {
-                    refreshAndQuery()
-                }
-                Text(status)
-            }
-        }
-        #else
-        Text("M1 debug screen disabled")
-        #endif
-    }
 
-    #if DEBUG
-    private func beginLogin() {
-        status = "Requesting device code..."
-        coordinator.beginDeviceCodeLogin { result, error in
-            DispatchQueue.main.async {
-                guard let result, let authorization = result.authorization else {
-                    status = "Login failed: \(result?.failure?.safeMessage ?? "unknown authentication error")"
-                    return
-                }
-                verificationUrl = authorization.verificationUrl
-                userCode = authorization.userCode
-                if let url = URL(string: authorization.verificationUrl) {
-                    UIApplication.shared.open(url)
-                }
-                status = "Browser opened. Approve the code; polling is running..."
-                coordinator.completeDeviceCodeLogin(authorization: authorization) { completed, _ in
-                    DispatchQueue.main.async {
-                        guard let completed, completed.succeeded else {
-                            status = "Login failed: \(completed?.failure?.safeMessage ?? "unknown authentication error")"
-                            return
+                if let authorization = pendingAuthorization {
+                    Section("로그인 승인") {
+                        Text("Verification URL")
+                            .font(.caption)
+                        Text(authorization.verificationUrl)
+                            .font(.footnote)
+                            .textSelection(.enabled)
+                        Text("One-time code: \(authorization.userCode)")
+                            .font(.headline)
+                        Button("승인 완료 - 로그인 마무리") {
+                            completeLogin()
                         }
-                        status = "Login succeeded. Querying Account Fleet..."
-                        queryFleet()
+                        .disabled(loginInProgress)
+                    }
+                }
+
+                Section("계정") {
+                    if let accounts = snapshot?.accounts, !accounts.isEmpty {
+                        ForEach(accounts, id: \.profileId) { account in
+                            accountCard(account)
+                        }
+                    } else {
+                        Text("등록된 계정이 없습니다.")
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
+            .navigationTitle("Account Fleet")
+            .confirmationDialog(
+                "계정을 제거할까요?",
+                isPresented: Binding(
+                    get: { accountToRemove != nil },
+                    set: { if !$0 { accountToRemove = nil } }
+                ),
+                presenting: accountToRemove
+            ) { account in
+                Button("계정 제거", role: .destructive) {
+                    remove(account)
+                }
+                Button("취소", role: .cancel) {}
+            } message: { _ in
+                Text("모바일 secure credential도 함께 제거됩니다.")
+            }
+            .alert(
+                "표시 이름 변경",
+                isPresented: Binding(
+                    get: { accountToRename != nil },
+                    set: { if !$0 { accountToRename = nil } }
+                ),
+                presenting: accountToRename
+            ) { account in
+                TextField("표시 이름", text: $renameText)
+                Button("저장") {
+                    rename(account, name: renameText)
+                }
+                Button("취소", role: .cancel) {}
+            } message: { _ in
+                Text("credential과 계정 ID는 변경하지 않습니다.")
+            }
+        }
+        .onAppear { restore() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active, pendingAuthorization != nil, !loginInProgress {
+                completeLogin()
+            }
         }
     }
 
-    private func queryFleet() {
-        status = "Querying Account Fleet..."
-        coordinator.queryAccountFleet { result, _ in
+    @ViewBuilder
+    private func accountCard(_ account: MobileFleetAccount) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(account.displayName)
+                .font(.headline)
+            Text(statusLabel(account))
+                .font(.subheadline)
+                .foregroundStyle(account.isStale ? .orange : .secondary)
+            if let fleetSnapshot = account.snapshot {
+                Text(windowLine("5시간", fleetSnapshot.fiveHour, stale: account.isStale))
+                Text(windowLine("주간", fleetSnapshot.weekly, stale: account.isStale))
+                Text("reset credit: \(formatCreditCount(fleetSnapshot.resetCredits))")
+                    .font(.footnote)
+            } else {
+                Text("quota 정보 없음")
+                    .foregroundStyle(.secondary)
+            }
+            if let error = account.error {
+                Text("상태: \(error.safeMessage)")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+            HStack {
+                Button("새로고침") { refresh(account) }
+                Button("이름 변경") {
+                    renameText = account.displayName
+                    accountToRename = account
+                }
+                Button("재로그인") { beginLogin(existingProfileId: account.profileId) }
+                Button("로그아웃") { logout(account) }
+                Button("제거", role: .destructive) { accountToRemove = account }
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func restore() {
+        status = "계정 복원 및 조회 중..."
+        coordinator.restoreAndQuery { restored, _ in
             DispatchQueue.main.async {
-                guard let result else {
-                    status = "Query failed"
+                snapshot = restored
+                status = restored == nil ? "보안 저장소를 읽지 못했습니다." : "계정 복원 및 조회 완료"
+            }
+        }
+    }
+
+    private func beginLogin(existingProfileId: String?) {
+        let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let requestedName = name.isEmpty ? "모바일 계정" : name
+        status = "기기 코드 인증을 준비하는 중..."
+        coordinator.beginAccountLogin(
+            displayName: requestedName,
+            existingProfileId: existingProfileId
+        ) { started, _ in
+            DispatchQueue.main.async {
+                guard let started,
+                      started.succeeded,
+                      let authorization = started.authorization,
+                      let profileId = started.profileId else {
+                    status = "로그인 실패"
                     return
                 }
-                if result.succeeded {
-                    status = "Query succeeded. Fleet snapshot received."
-                } else if let authFailure = result.authFailure {
-                    status = "Auth failed: \(authFailure.safeMessage)"
-                } else {
-                    status = "Query failed: \(result.usageFailure?.safeMessage ?? "unknown query error")"
+                pendingProfileId = profileId
+                pendingAuthorization = authorization
+                status = "브라우저에서 승인한 뒤 앱으로 돌아오세요."
+                if let url = URL(string: authorization.verificationUrl) {
+                    UIApplication.shared.open(url)
                 }
             }
         }
     }
 
-    private func refreshAndQuery() {
-        status = "Refreshing OAuth session..."
-        coordinator.refreshSession { result, _ in
+    private func completeLogin() {
+        guard let profileId = pendingProfileId,
+              let authorization = pendingAuthorization,
+              !loginInProgress else { return }
+        loginInProgress = true
+        status = "승인 상태를 확인하는 중..."
+        coordinator.completeAccountLogin(
+            profileId: profileId,
+            authorization: authorization
+        ) { updated, _ in
             DispatchQueue.main.async {
-                guard let result, result.succeeded else {
-                    status = "Refresh failed: \(result?.failure?.safeMessage ?? "unknown authentication error")"
-                    return
-                }
-                queryFleet()
+                loginInProgress = false
+                snapshot = updated
+                pendingProfileId = nil
+                pendingAuthorization = nil
+                let state = updated?.accounts.first(where: { $0.profileId == profileId })
+                    .map { String(describing: $0.authState).lowercased() }
+                status = state == "connected"
+                    ? "로그인 및 Account Fleet 조회 완료"
+                    : "로그인 실패"
             }
         }
     }
-    #endif
+
+    private func refresh(_ account: MobileFleetAccount) {
+        status = "계정 새로고침 중..."
+        coordinator.refreshAccount(profileId: account.profileId) { updated, _ in
+            DispatchQueue.main.async {
+                snapshot = updated
+                status = "새로고침 완료"
+            }
+        }
+    }
+
+    private func rename(_ account: MobileFleetAccount, name: String) {
+        let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        accountToRename = nil
+        coordinator.renameAccount(profileId: account.profileId, displayName: normalized) { changed, _ in
+            DispatchQueue.main.async {
+                status = changed ? "표시 이름을 변경했습니다." : "표시 이름은 1~80자로 입력해야 합니다."
+                if changed {
+                    snapshot = coordinator.currentSnapshot()
+                }
+            }
+        }
+    }
+
+    private func logout(_ account: MobileFleetAccount) {
+        coordinator.logoutAccount(profileId: account.profileId) { updated, _ in
+            DispatchQueue.main.async {
+                snapshot = updated
+                status = "로그아웃했습니다. 다시 로그인하면 모바일 session을 새로 만듭니다."
+            }
+        }
+    }
+
+    private func refreshAll() {
+        status = "전체 계정 새로고침 중..."
+        coordinator.refreshAll { updated, _ in
+            DispatchQueue.main.async {
+                snapshot = updated
+                status = "전체 새로고침 완료"
+            }
+        }
+    }
+
+    private func remove(_ account: MobileFleetAccount) {
+        accountToRemove = nil
+        coordinator.removeAccount(profileId: account.profileId) { updated, _ in
+            DispatchQueue.main.async {
+                snapshot = updated
+                status = "계정을 제거했습니다."
+            }
+        }
+    }
+
+    private func formatCreditCount(_ credits: FleetResetCredits?) -> String {
+        guard let count = credits?.availableCount else { return "정보 없음" }
+        let expiry = credits?.credits?
+            .compactMap { $0.expiresAt }
+            .first
+            .map { " · 만료 \(String(describing: $0))" } ?? ""
+        return "\(String(describing: count))\(expiry)"
+    }
+
+    private func formatCountdown(_ target: Int64) -> String {
+        let seconds = target - Int64(Date().timeIntervalSince1970)
+        if seconds <= 0 { return "이미 지남" }
+        let days = seconds / 86_400
+        let hours = (seconds % 86_400) / 3_600
+        let minutes = (seconds % 3_600) / 60
+        let remainingSeconds = seconds % 60
+        if days > 0 { return "\(days)일 \(hours)시간 후" }
+        if hours > 0 { return "\(hours)시간 \(minutes)분 후" }
+        if minutes > 0 { return "\(minutes)분 \(remainingSeconds)초 후" }
+        return "\(remainingSeconds)초 후"
+    }
+    private func statusLabel(_ account: MobileFleetAccount) -> String {
+        let raw = String(describing: account.authState).lowercased()
+        let base: String
+        if raw.contains("loginrequired") {
+            base = "로그인 필요"
+        } else if raw.contains("connecting") {
+            base = "로그인 확인 중"
+        } else if raw.contains("connected") {
+            base = "정상 연결"
+        } else if raw.contains("refreshing") {
+            base = "인증 갱신 중"
+        } else if raw.contains("authenticationrequired") {
+            base = "재로그인 필요"
+        } else if raw.contains("offline") {
+            base = "네트워크 확인 필요"
+        } else if raw.contains("apifailure") {
+            base = "응답 해석 실패"
+        } else {
+            base = "상태 확인 필요"
+        }
+        return account.isStale ? "\(base) · 마지막 snapshot" : base
+    }
+
+    private func windowLine(
+        _ label: String,
+        _ window: FleetQuotaWindow?,
+        stale: Bool
+    ) -> String {
+        guard let window else { return "\(label): 정보 없음" }
+        let remaining = window.remainingPercent.map { String(describing: $0) } ?? "정보 없음"
+        let used = window.usedPercent.map { String(describing: $0) } ?? "정보 없음"
+        let timing = String(describing: window.resetTimingState).lowercased()
+        let reset: String
+        if timing.contains("notstartedunknown") {
+            reset = "reset 미확정"
+        } else {
+            reset = window.resetsAtUnixSeconds.map { formatCountdown($0) } ?? "미확정"
+        }
+        let prefix = stale ? "마지막 확인 " : ""
+        return "\(label): \(prefix)잔여 \(remaining) · 사용 \(used) · reset \(reset)"
+    }
 }

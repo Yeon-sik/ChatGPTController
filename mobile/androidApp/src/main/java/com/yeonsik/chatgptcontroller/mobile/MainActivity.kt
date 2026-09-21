@@ -1,249 +1,504 @@
 package com.yeonsik.chatgptcontroller.mobile
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.yeonsik.chatgptcontroller.fleet.AndroidBrowserLauncher
 import com.yeonsik.chatgptcontroller.fleet.DeviceCodeAuthorization
-import com.yeonsik.chatgptcontroller.fleet.MobileAuthCoordinator
-import com.yeonsik.chatgptcontroller.fleet.MobileAuthFailure
-import com.yeonsik.chatgptcontroller.fleet.MobileFleetQueryResult
+import com.yeonsik.chatgptcontroller.fleet.FleetQuotaSnapshot
 import com.yeonsik.chatgptcontroller.fleet.FleetQuotaWindow
+import com.yeonsik.chatgptcontroller.fleet.MobileFleetAccount
+import com.yeonsik.chatgptcontroller.fleet.MobileFleetAuthState
+import com.yeonsik.chatgptcontroller.fleet.MobileFleetCoordinator
+import com.yeonsik.chatgptcontroller.fleet.MobileFleetError
+import com.yeonsik.chatgptcontroller.fleet.MobileFleetSnapshot
+import com.yeonsik.chatgptcontroller.fleet.QuotaResetTimingState
+import com.yeonsik.chatgptcontroller.fleet.currentUnixSeconds
+import com.yeonsik.chatgptcontroller.fleet.platformCredentialStore
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** M1 debug UI. OAuth tokens stay in the coordinator's memory only. */
+/** Production mobile Account Fleet dashboard. Credential values never enter the UI. */
 class MainActivity : Activity() {
     private val screenScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var coordinator: MobileAuthCoordinator? = null
-    private var pendingAuthorization: DeviceCodeAuthorization? = null
+    private lateinit var fleet: MobileFleetCoordinator
     private var statusText: TextView? = null
-    private var verificationUrlText: TextView? = null
-    private var userCodeText: TextView? = null
-    private var loginButton: Button? = null
-    private var completeLoginButton: Button? = null
-    private var queryButton: Button? = null
-    private var refreshButton: Button? = null
-    private var pollingActive = false
+    private var accountsContainer: LinearLayout? = null
+    private var loginPanel: LinearLayout? = null
+    private var loginUrlText: TextView? = null
+    private var loginCodeText: TextView? = null
+    private var approveButton: Button? = null
+    private var refreshAllButton: Button? = null
+    private var pendingProfileId: String? = null
+    private var pendingAuthorization: DeviceCodeAuthorization? = null
+    private var browserOpened = false
+    private var loginPolling = false
+    private var loginJob: Job? = null
+    private var tickerJob: Job? = null
+
+    private val dateFormatter = DateTimeFormatter.ofPattern("MM/dd HH:mm:ss")
+        .withZone(ZoneId.systemDefault())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!BuildConfig.DEBUG) {
-            setContentView(TextView(this).apply { text = "M1 debug screen disabled" })
-            return
+        fleet = MobileFleetCoordinator(
+            credentialStore = platformCredentialStore(applicationContext),
+        )
+        FleetRefreshJobService.schedule(applicationContext)
+        setContentView(buildContent())
+        screenScope.launch {
+            val restored = fleet.restoreAndQuery()
+            render(restored)
+            statusText?.text = if (restored.accounts.isEmpty()) {
+                "계정을 추가하면 PC 없이 직접 조회합니다."
+            } else {
+                "계정 복원 및 Account Fleet 조회 완료"
+            }
         }
+    }
 
-        val coordinator = MobileAuthCoordinator()
-        this.coordinator = coordinator
-        val status = TextView(this).apply {
-            text = "Ready. Sign in with ChatGPT device code."
-            setPadding(0, 24, 0, 0)
+    private fun buildContent(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 24, 24, 24)
         }
-        val verificationUrl = TextView(this).apply {
-            text = "Verification URL: —"
-            setPadding(0, 20, 0, 0)
-        }
-        val userCode = TextView(this).apply {
-            text = "One-time code: —"
-            textSize = 18f
+        root.addView(TextView(this).apply {
+            text = "Account Fleet"
+            textSize = 26f
+            setTextColor(Color.rgb(28, 28, 30))
+        }, matchParentWrapContent())
+        root.addView(TextView(this).apply {
+            text = "모바일이 독립 OAuth session으로 ChatGPT/Codex 한도를 직접 조회합니다."
             setPadding(0, 8, 0, 16)
+        }, matchParentWrapContent())
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        val login = Button(this).apply { text = "ChatGPT 계정 로그인" }
-        val complete = Button(this).apply {
+        actions.addView(Button(this).apply {
+            text = "+ 계정 추가"
+            setOnClickListener { showAddAccountDialog() }
+        }, weightedButtonParams())
+        refreshAllButton = Button(this).apply {
+            text = "전체 새로고침"
+            setOnClickListener { refreshAll() }
+        }
+        actions.addView(refreshAllButton, weightedButtonParams())
+        root.addView(actions, matchParentWrapContent())
+
+        loginPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, 16, 0, 12)
+            background = roundedBackground(Color.rgb(245, 247, 250))
+        }
+        loginUrlText = TextView(this).apply { setPadding(16, 12, 16, 4) }
+        loginCodeText = TextView(this).apply {
+            textSize = 18f
+            setPadding(16, 4, 16, 4)
+        }
+        approveButton = Button(this).apply {
             text = "승인 완료 - 로그인 마무리"
             isEnabled = false
+            setOnClickListener { completePendingLogin() }
         }
-        val query = Button(this).apply {
-            text = "Account Fleet 조회"
-            isEnabled = false
-        }
-        val refresh = Button(this).apply {
-            text = "Refresh 후 Account Fleet 조회"
-            isEnabled = false
-        }
+        loginPanel?.addView(loginUrlText, matchParentWrapContent())
+        loginPanel?.addView(loginCodeText, matchParentWrapContent())
+        loginPanel?.addView(approveButton, matchParentWrapContent())
+        root.addView(loginPanel, matchParentWrapContent())
 
-        statusText = status
-        verificationUrlText = verificationUrl
-        userCodeText = userCode
-        loginButton = login
-        completeLoginButton = complete
-        queryButton = query
-        refreshButton = refresh
-
-        login.setOnClickListener { beginLogin() }
-        complete.setOnClickListener { completeLogin() }
-        query.setOnClickListener { queryFleet() }
-        refresh.setOnClickListener { refreshAndQuery() }
-
-        val content = LinearLayout(this).apply {
+        accountsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 32, 32, 32)
-            addView(TextView(this@MainActivity).apply {
-                text = "Account Fleet M1 Auth Lifecycle"
-                textSize = 20f
-            }, matchParentWrapContent())
-            addView(TextView(this@MainActivity).apply {
-                text = "기기 코드 로그인 후 OAuth session은 앱 메모리에서만 유지됩니다."
-                setPadding(0, 12, 0, 8)
-            }, matchParentWrapContent())
-            addView(login, matchParentWrapContent())
-            addView(verificationUrl, matchParentWrapContent())
-            addView(userCode, matchParentWrapContent())
-            addView(complete, matchParentWrapContent())
-            addView(query, matchParentWrapContent())
-            addView(refresh, matchParentWrapContent())
-            addView(status, matchParentWrapContent())
+            setPadding(0, 16, 0, 8)
         }
-        setContentView(ScrollView(this).apply { addView(content) })
+        root.addView(accountsContainer, matchParentWrapContent())
+
+        statusText = TextView(this).apply {
+            setPadding(0, 16, 0, 8)
+            setTextColor(Color.DKGRAY)
+        }
+        root.addView(statusText, matchParentWrapContent())
+
+        return ScrollView(this).apply { addView(root) }
     }
 
-    private fun beginLogin() {
-        val coordinator = coordinator ?: return
-        loginButton?.isEnabled = false
-        completeLoginButton?.isEnabled = false
-        queryButton?.isEnabled = false
-        refreshButton?.isEnabled = false
-        pollingActive = false
-        statusText?.text = "Requesting device code..."
+    private fun showAddAccountDialog() {
+        val input = EditText(this).apply {
+            hint = "예: 업무 계정"
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("계정 추가")
+            .setMessage("표시 이름만 입력합니다. 인증 정보는 앱의 보안 저장소에만 저장됩니다.")
+            .setView(input)
+            .setNegativeButton("취소", null)
+            .setPositiveButton("로그인", null)
+            .create()
+            .also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val name = input.text.toString().trim()
+                        dialog.dismiss()
+                        beginLogin(name, null)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun beginLogin(displayName: String, existingProfileId: String?) {
+        statusText?.text = "기기 코드 인증을 준비하는 중..."
         screenScope.launch {
-            val started = coordinator.beginDeviceCodeLogin()
+            val started = fleet.beginAccountLogin(displayName, existingProfileId)
             val authorization = started.authorization
-            if (!started.succeeded || authorization == null) {
-                statusText?.text = formatAuthFailure("Login failed", started.failure)
-                loginButton?.isEnabled = true
+            val profileId = started.profileId
+            if (!started.succeeded || authorization == null || profileId == null) {
+                statusText?.text = "로그인 실패: ${started.failure?.safeMessage ?: "인증을 시작할 수 없습니다."}"
+                render(fleet.currentSnapshot())
                 return@launch
             }
+            pendingProfileId = profileId
             pendingAuthorization = authorization
-            verificationUrlText?.text = "Verification URL: ${authorization.verificationUrl}"
-            userCodeText?.text = "One-time code: ${authorization.userCode}"
-            val browserOpened = AndroidBrowserLauncher(this@MainActivity)
+            loginUrlText?.text = "Verification URL: ${authorization.verificationUrl}"
+            loginCodeText?.text = "One-time code: ${authorization.userCode}"
+            loginPanel?.visibility = View.VISIBLE
+            val opened = AndroidBrowserLauncher(this@MainActivity)
                 .open(authorization.verificationUrl)
-            statusText?.text = if (browserOpened) {
-                "Browser opened. Approve the code, then return here; login will continue..."
+            browserOpened = opened
+            approveButton?.isEnabled = !opened
+            statusText?.text = if (opened) {
+                "브라우저에서 승인한 뒤 이 앱으로 돌아오면 자동으로 확인합니다."
             } else {
-                "Open the verification URL above, then tap 승인 완료."
-            }
-            completeLoginButton?.isEnabled = true
-            if (!browserOpened) {
-                return@launch
+                "URL을 열어 승인한 뒤 승인 완료 버튼을 누르세요."
             }
         }
     }
 
-    private fun completeLogin() {
-        val coordinator = coordinator ?: return
+    private fun completePendingLogin() {
+        val profileId = pendingProfileId ?: return
         val authorization = pendingAuthorization ?: return
-        if (pollingActive) return
+        if (loginPolling) return
 
-        pollingActive = true
-        completeLoginButton?.isEnabled = false
-        statusText?.text = "Checking authorization..."
-        screenScope.launch {
-            val completed = coordinator.completeDeviceCodeLogin(authorization)
-            pollingActive = false
-            if (!completed.succeeded) {
-                statusText?.text = formatAuthFailure("Login failed", completed.failure)
-                completeLoginButton?.isEnabled = true
-                loginButton?.isEnabled = true
-                return@launch
+        loginPolling = true
+        approveButton?.isEnabled = false
+        statusText?.text = "승인 상태를 확인하는 중..."
+        loginJob = screenScope.launch {
+            try {
+                val snapshot = fleet.completeAccountLogin(profileId, authorization)
+                val account = snapshot.accounts.firstOrNull { it.profileId == profileId }
+                render(snapshot)
+                statusText?.text = if (account?.authState == MobileFleetAuthState.Connected) {
+                    "로그인 및 Account Fleet 조회 완료"
+                } else {
+                    "로그인 실패: ${account?.error?.safeMessage ?: "인증 결과를 확인할 수 없습니다."}"
+                }
+                pendingProfileId = null
+                pendingAuthorization = null
+                browserOpened = false
+                loginPanel?.visibility = View.GONE
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } finally {
+                loginPolling = false
+                loginJob = null
+                approveButton?.isEnabled = pendingAuthorization != null
             }
-            pendingAuthorization = null
-            statusText?.text = "Login succeeded. Querying Account Fleet..."
-            completeLoginButton?.isEnabled = false
-            queryButton?.isEnabled = true
-            refreshButton?.isEnabled = true
-            queryFleet()
         }
     }
+
+    private fun refreshAll() {
+        refreshAllButton?.isEnabled = false
+        statusText?.text = "전체 계정을 새로고침하는 중..."
+        screenScope.launch {
+            val snapshot = fleet.refreshAll()
+            render(snapshot)
+            statusText?.text = "전체 계정 새로고침 완료"
+            refreshAllButton?.isEnabled = true
+        }
+    }
+
+    private fun refreshAccount(profileId: String) {
+        statusText?.text = "계정 새로고침 중..."
+        screenScope.launch {
+            render(fleet.refreshAccount(profileId))
+            statusText?.text = "계정 새로고침 완료"
+        }
+    }
+
+    private fun queryAccount(profileId: String) {
+        statusText?.text = "Account Fleet 조회 중..."
+        screenScope.launch { render(fleet.queryAccount(profileId)) }
+    }
+
+    private fun renameAccount(account: MobileFleetAccount) {
+        val input = EditText(this).apply {
+            setSingleLine(true)
+            setText(account.displayName)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("표시 이름 변경")
+            .setView(input)
+            .setNegativeButton("취소", null)
+            .setPositiveButton("저장") { _, _ ->
+                screenScope.launch { renderAfterRename(account.profileId, input.text.toString()) }
+            }
+            .show()
+    }
+
+    private suspend fun renderAfterRename(profileId: String, name: String) {
+        if (fleet.renameAccount(profileId, name)) {
+            statusText?.text = "표시 이름을 변경했습니다."
+        } else {
+            statusText?.text = "표시 이름은 1~80자로 입력해야 합니다."
+        }
+        render(fleet.currentSnapshot())
+    }
+
+    private fun logoutAccount(account: MobileFleetAccount) {
+        AlertDialog.Builder(this)
+            .setTitle("로그아웃")
+            .setMessage("이 계정의 모바일 credential을 보안 저장소에서 제거합니다.")
+            .setNegativeButton("취소", null)
+            .setPositiveButton("로그아웃") { _, _ ->
+                screenScope.launch { render(fleet.logoutAccount(account.profileId)) }
+            }
+            .show()
+    }
+
+    private fun removeAccount(account: MobileFleetAccount) {
+        AlertDialog.Builder(this)
+            .setTitle("계정 제거")
+            .setMessage("이 계정과 모바일 credential을 완전히 제거합니다.")
+            .setNegativeButton("취소", null)
+            .setPositiveButton("제거") { _, _ ->
+                screenScope.launch { render(fleet.removeAccount(account.profileId)) }
+            }
+            .show()
+    }
+
+    private fun render(snapshot: MobileFleetSnapshot) {
+        val container = accountsContainer ?: return
+        container.removeAllViews()
+        if (snapshot.accounts.isEmpty()) {
+            container.addView(TextView(this).apply {
+                text = "등록된 계정이 없습니다. + 계정 추가를 눌러 시작하세요."
+                setPadding(0, 12, 0, 12)
+            }, matchParentWrapContent())
+        } else {
+            snapshot.accounts.forEach { account ->
+                container.addView(buildAccountCard(account), matchParentWrapContent())
+            }
+        }
+        snapshot.storageError?.let { statusText?.text = it }
+    }
+
+    private fun buildAccountCard(account: MobileFleetAccount): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 14, 16, 14)
+            background = roundedBackground(Color.rgb(248, 249, 251))
+        }
+        card.addView(TextView(this).apply {
+            text = account.displayName
+            textSize = 19f
+            setTextColor(Color.rgb(28, 28, 30))
+        }, matchParentWrapContent())
+        card.addView(TextView(this).apply {
+            text = formatAuthState(account)
+            setPadding(0, 4, 0, 10)
+        }, matchParentWrapContent())
+        card.addView(TextView(this).apply {
+            text = formatQuota(account.snapshot, account.isStale)
+            setTextIsSelectable(false)
+        }, matchParentWrapContent())
+        card.addView(TextView(this).apply {
+            text = formatLastUpdated(account)
+            setPadding(0, 8, 0, 8)
+            setTextColor(Color.DKGRAY)
+        }, matchParentWrapContent())
+        account.error?.let { error ->
+            card.addView(TextView(this).apply {
+                text = "상태: ${error.safeMessage}"
+                setTextColor(Color.rgb(156, 54, 54))
+                setPadding(0, 0, 0, 8)
+            }, matchParentWrapContent())
+        }
+
+        val firstRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        firstRow.addView(Button(this).apply {
+            text = "새로고침"
+            setOnClickListener { refreshAccount(account.profileId) }
+        }, weightedButtonParams())
+        firstRow.addView(Button(this).apply {
+            text = "이름 변경"
+            setOnClickListener { renameAccount(account) }
+        }, weightedButtonParams())
+        card.addView(firstRow, matchParentWrapContent())
+
+        val secondRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        secondRow.addView(Button(this).apply {
+            text = if (account.authState == MobileFleetAuthState.AuthenticationRequired ||
+                account.authState == MobileFleetAuthState.LoginRequired) {
+                "다시 로그인"
+            } else {
+                "로그아웃"
+            }
+            setOnClickListener {
+                if (account.authState == MobileFleetAuthState.AuthenticationRequired ||
+                    account.authState == MobileFleetAuthState.LoginRequired) {
+                    beginLogin(account.displayName, account.profileId)
+                } else {
+                    logoutAccount(account)
+                }
+            }
+        }, weightedButtonParams())
+        secondRow.addView(Button(this).apply {
+            text = "계정 제거"
+            setOnClickListener { removeAccount(account) }
+        }, weightedButtonParams())
+        card.addView(secondRow, matchParentWrapContent())
+        return card
+    }
+
+    private fun formatAuthState(account: MobileFleetAccount): String = when {
+        account.isStale -> "${authStateLabel(account.authState)} · 마지막 snapshot"
+        else -> authStateLabel(account.authState)
+    }
+
+    private fun authStateLabel(state: MobileFleetAuthState): String = when (state) {
+        MobileFleetAuthState.LoginRequired -> "로그인 필요"
+        MobileFleetAuthState.Connecting -> "로그인 확인 중"
+        MobileFleetAuthState.Connected -> "정상 연결"
+        MobileFleetAuthState.Refreshing -> "인증 갱신 중"
+        MobileFleetAuthState.AuthenticationRequired -> "재로그인 필요"
+        MobileFleetAuthState.Offline -> "네트워크 확인 필요"
+        MobileFleetAuthState.ApiFailure -> "응답 해석 실패"
+        MobileFleetAuthState.StorageFailure -> "보안 저장소 오류"
+    }
+
+    private fun formatQuota(snapshot: FleetQuotaSnapshot?, stale: Boolean): String {
+        if (snapshot == null) return "5시간: 정보 없음\n주간: 정보 없음\nreset credit: 정보 없음"
+        val suffix = if (stale) " (마지막 확인)" else ""
+        val creditCount = snapshot.resetCredits?.availableCount?.toString() ?: "정보 없음"
+        val creditExpiry = snapshot.resetCredits?.credits
+            ?.firstNotNullOfOrNull { it.expiresAt }
+            ?.let { " · 가까운 만료 $it" }
+            ?: ""
+        return formatWindow("5시간", snapshot.fiveHour, suffix) + "\n" +
+            formatWindow("주간", snapshot.weekly, suffix) + "\n" +
+            "reset credit: $creditCount$creditExpiry"
+    }
+
+    private fun formatWindow(
+        label: String,
+        window: FleetQuotaWindow?,
+        suffix: String,
+    ): String {
+        if (window == null) return "$label: 정보 없음$suffix"
+        val used = window.usedPercent?.let(::formatPercent) ?: "정보 없음"
+        val remaining = window.remainingPercent?.let(::formatPercent) ?: "정보 없음"
+        val resetAt = window.resetsAtUnixSeconds
+        val reset = when {
+            window.resetTimingState == QuotaResetTimingState.NotStartedUnknown ->
+                "reset 미확정"
+            resetAt == null ->
+                "reset 시각 없음"
+            else -> {
+                val countdown = formatCountdown(resetAt)
+                "reset $countdown"
+            }
+        }
+        return "$label: 잔여 $remaining · 사용 $used · $reset$suffix"
+    }
+
+    private fun formatLastUpdated(account: MobileFleetAccount): String {
+        val query = account.lastSuccessfulQueryAtUnixSeconds?.let(::formatTimestamp)
+            ?: "없음"
+        val refresh = account.lastSuccessfulRefreshAtUnixSeconds?.let(::formatTimestamp)
+            ?: "없음"
+        return "마지막 조회 $query · 마지막 인증 갱신 $refresh"
+    }
+
+    private fun formatCountdown(target: Long): String {
+        val seconds = target - currentUnixSeconds()
+        if (seconds <= 0) return "이미 지남"
+        val days = seconds / 86_400
+        val hours = (seconds % 86_400) / 3_600
+        val minutes = (seconds % 3_600) / 60
+        val remainingSeconds = seconds % 60
+        return when {
+            days > 0 -> "${days}일 ${hours}시간 후"
+            hours > 0 -> "${hours}시간 ${minutes}분 후"
+            minutes > 0 -> "${minutes}분 ${remainingSeconds}초 후"
+            else -> "${remainingSeconds}초 후"
+        }
+    }
+
+    private fun formatTimestamp(unixSeconds: Long): String =
+        dateFormatter.format(Instant.ofEpochSecond(unixSeconds))
+
+    private fun formatPercent(value: Double): String =
+        "${"%.1f".format(java.util.Locale.US, value)}%"
 
     override fun onResume() {
         super.onResume()
-        if (pendingAuthorization != null && !pollingActive) {
-            completeLogin()
+        startTicker()
+        if (pendingAuthorization != null && pendingProfileId != null &&
+            browserOpened && !loginPolling) {
+            completePendingLogin()
         }
     }
 
-    private fun queryFleet() {
-        val coordinator = coordinator ?: return
-        statusText?.text = "Querying Account Fleet..."
-        screenScope.launch {
-            showQueryResult(coordinator.queryAccountFleet())
+    override fun onPause() {
+        if (loginPolling) {
+            loginJob?.cancel()
+            loginJob = null
+            loginPolling = false
         }
+        stopTicker()
+        super.onPause()
     }
 
-    private fun refreshAndQuery() {
-        val coordinator = coordinator ?: return
-        refreshButton?.isEnabled = false
-        statusText?.text = "Refreshing OAuth session..."
-        screenScope.launch {
-            val refreshed = coordinator.refreshSession()
-            if (!refreshed.succeeded) {
-                statusText?.text = formatAuthFailure("Refresh failed", refreshed.failure)
-                refreshButton?.isEnabled = true
-                return@launch
-            }
-            statusText?.text = "Refresh succeeded. Querying Account Fleet..."
-            showQueryResult(coordinator.queryAccountFleet())
-            refreshButton?.isEnabled = true
-        }
-    }
-
-    private fun showQueryResult(result: MobileFleetQueryResult) {
-        if (result.succeeded) {
-            statusText?.text = formatSnapshot(result)
-        } else {
-            val authFailure = result.authFailure
-            if (authFailure != null) {
-                statusText?.text = formatAuthFailure("Auth failed", authFailure)
-            } else {
-                statusText?.text = "Query failed: ${result.usageFailure?.safeMessage ?: "unknown query error"}"
+    private fun startTicker() {
+        if (tickerJob?.isActive == true) return
+        tickerJob = screenScope.launch {
+            while (true) {
+                delay(1_000)
+                render(fleet.currentSnapshot())
             }
         }
     }
 
-    private fun formatAuthFailure(prefix: String, failure: MobileAuthFailure?): String {
-        if (failure == null) return "$prefix: unknown authentication error"
-        return buildString {
-            append(prefix)
-            append(": ")
-            append(failure.safeMessage)
-            append(" [endpoint=")
-            append(failure.endpoint)
-            append(", kind=")
-            append(failure.kind)
-            failure.statusCode?.let {
-                append(", status=")
-                append(it)
-            }
-            append("]")
-        }
+    private fun stopTicker() {
+        tickerJob?.cancel()
+        tickerJob = null
     }
 
-    private fun formatSnapshot(result: MobileFleetQueryResult): String {
-        val snapshot = result.snapshot ?: return "Query returned no snapshot"
-        return buildString {
-            append("Query succeeded\n")
-            append(formatWindow("5h", snapshot.fiveHour))
-            append("\n")
-            append(formatWindow("weekly", snapshot.weekly))
-            append("\nreset credits=")
-            append(snapshot.resetCredits?.availableCount ?: "unknown")
+    private fun roundedBackground(color: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = 18f
         }
-    }
-
-    private fun formatWindow(label: String, window: FleetQuotaWindow?): String {
-        if (window == null) return "$label used=unknown, remaining=unknown, reset=unknown"
-        return "$label used=${window.usedPercent ?: "unknown"}, " +
-            "remaining=${window.remainingPercent ?: "unknown"}, " +
-            "resetState=${window.resetTimingState}, resetAt=${window.resetsAtUnixSeconds ?: "unknown"}"
-    }
 
     private fun matchParentWrapContent(): ViewGroup.LayoutParams =
         ViewGroup.LayoutParams(
@@ -251,19 +506,24 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.WRAP_CONTENT,
         )
 
+    private fun weightedButtonParams(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            setMargins(0, 0, 8, 0)
+        }
+
     override fun onDestroy() {
+        pendingProfileId = null
         pendingAuthorization = null
-        coordinator?.clearSession()
-        coordinator = null
-        statusText = null
-        verificationUrlText = null
-        userCodeText = null
-        loginButton = null
-        queryButton = null
-        refreshButton = null
-        completeLoginButton = null
-        pollingActive = false
+        loginJob?.cancel()
+        tickerJob?.cancel()
         screenScope.cancel()
+        statusText = null
+        accountsContainer = null
+        loginPanel = null
+        loginUrlText = null
+        loginCodeText = null
+        approveButton = null
+        refreshAllButton = null
         super.onDestroy()
     }
 }

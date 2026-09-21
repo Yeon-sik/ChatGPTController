@@ -23,6 +23,7 @@ import platform.Foundation.setHTTPMethod
 import platform.Foundation.setHTTPShouldHandleCookies
 import platform.Foundation.setValue
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 public actual fun platformDirectHttpEngine(): DirectHttpEngine = IosDirectHttpEngine()
@@ -47,15 +48,21 @@ private class IosDirectHttpEngine : DirectHttpEngine {
                 HTTPAdditionalHeaders = mapOf("Accept" to "application/json")
             }
             val session = NSURLSession.sessionWithConfiguration(configuration)
-            val completionHandler: (NSData?, NSURLResponse?, NSError?) -> Unit = { data, response, _ ->
-                val httpResponse = response as? NSHTTPURLResponse
-                val statusCode = httpResponse?.statusCode?.toInt() ?: 0
-                continuation.resume(
-                    DirectHttpResponse(
-                        statusCode = statusCode,
-                        body = data.asUtf8String(),
-                    ),
-                )
+            val completionHandler: (NSData?, NSURLResponse?, NSError?) -> Unit = { data, response, error ->
+                if (continuation.isActive) {
+                    if (error != null) {
+                        continuation.resumeWithException(Exception("iOS HTTP request failed"))
+                    } else {
+                        val httpResponse = response as? NSHTTPURLResponse
+                        val statusCode = httpResponse?.statusCode?.toInt() ?: 0
+                        continuation.resume(
+                            DirectHttpResponse(
+                                statusCode = statusCode,
+                                body = data.asUtf8String(),
+                            ),
+                        )
+                    }
+                }
                 session.invalidateAndCancel()
             }
             val task = session.dataTaskWithRequest(nativeRequest, completionHandler)

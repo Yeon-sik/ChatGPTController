@@ -32,6 +32,7 @@ internal data class DeviceUserCodeResponseDto(
     @SerialName("device_auth_id") val deviceAuthId: String,
     @SerialName("user_code") val userCode: String? = null,
     @SerialName("usercode") val legacyUserCode: String? = null,
+    @SerialName("interval")
     @Serializable(with = StringLongSerializer::class)
     val intervalSeconds: Long = 0L,
 ) {

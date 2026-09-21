@@ -3,7 +3,7 @@ package com.yeonsik.chatgptcontroller.fleet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Single-account, memory-only auth coordinator for M1. */
+/** Single-account auth coordinator; secure persistence is owned by MobileFleetCoordinator. */
 public class MobileAuthCoordinator(
     private val deviceCodeAuthClient: DeviceCodeAuthClient = DeviceCodeAuthClient(),
     private val tokenRefreshClient: TokenRefreshClient = TokenRefreshClient(),
@@ -13,12 +13,20 @@ public class MobileAuthCoordinator(
     private var sessionState: MobileAuthSession? = null
     private var previousSnapshot: FleetQuotaSnapshot? = null
 
-    public fun currentSession(): MobileAuthSession? = sessionState
+    internal fun currentSession(): MobileAuthSession? = sessionState
 
     public fun hasSession(): Boolean = sessionState != null
 
     internal fun installSessionForTest(session: MobileAuthSession) {
         sessionState = session
+    }
+
+    internal fun installRestoredSession(
+        session: MobileAuthSession,
+        previous: FleetQuotaSnapshot?,
+    ) {
+        sessionState = session
+        previousSnapshot = previous
     }
 
     public fun clearSession() {
