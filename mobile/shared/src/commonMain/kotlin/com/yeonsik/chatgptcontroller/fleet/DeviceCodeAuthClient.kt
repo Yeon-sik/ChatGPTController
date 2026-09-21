@@ -80,10 +80,13 @@ public class DeviceCodeAuthClient(
             httpEngine.execute(request)
         } catch (exception: CancellationException) {
             throw exception
-        } catch (_: Exception) {
+        } catch (exception: Exception) {
             return DeviceCodeLoginResult(
                 authorization = null,
-                failure = MobileAuthFailure.transport(MobileAuthEndpoint.DeviceCodeRequest),
+                failure = MobileAuthFailure.transport(
+                    MobileAuthEndpoint.DeviceCodeRequest,
+                    safeTransportDiagnostic(exception),
+                ),
             )
         }
 
@@ -151,10 +154,13 @@ public class DeviceCodeAuthClient(
                 httpEngine.execute(request)
             } catch (exception: CancellationException) {
                 throw exception
-            } catch (_: Exception) {
+            } catch (exception: Exception) {
                 return MobileAuthSessionResult(
                     null,
-                    MobileAuthFailure.transport(MobileAuthEndpoint.DeviceCodePoll),
+                    MobileAuthFailure.transport(
+                        MobileAuthEndpoint.DeviceCodePoll,
+                        safeTransportDiagnostic(exception),
+                    ),
                 )
             }
 
@@ -219,10 +225,13 @@ public class DeviceCodeAuthClient(
             httpEngine.execute(exchangeRequest)
         } catch (exception: CancellationException) {
             throw exception
-        } catch (_: Exception) {
+        } catch (exception: Exception) {
             return MobileAuthSessionResult(
                 null,
-                MobileAuthFailure.transport(MobileAuthEndpoint.TokenExchange),
+                MobileAuthFailure.transport(
+                    MobileAuthEndpoint.TokenExchange,
+                    safeTransportDiagnostic(exception),
+                ),
             )
         }
         if (response.statusCode !in 200..299) {

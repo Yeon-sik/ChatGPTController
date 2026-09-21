@@ -334,6 +334,18 @@ class MobileAuthLifecycleTest {
     }
 
     @Test
+    fun transportDiagnosticContainsOnlyExceptionType() {
+        val failure = MobileAuthFailure.transport(
+            MobileAuthEndpoint.DeviceCodePoll,
+            "UnknownHostException",
+        )
+
+        assertTrue(failure.safeMessage.contains("UnknownHostException"))
+        assertFalse(failure.safeMessage.contains("fixture-secret"))
+        assertFalse(failure.toString().contains("fixture-secret"))
+    }
+
+    @Test
     fun accountIdMissingAfterExchangeIsNotGuessed() = runTest {
         val noAccountId = jwt("""{"sub":"fixture-user"}""")
         val engine = FakeHttpEngine(

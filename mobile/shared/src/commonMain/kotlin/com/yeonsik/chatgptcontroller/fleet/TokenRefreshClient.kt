@@ -43,10 +43,13 @@ public class TokenRefreshClient(
             httpEngine.execute(request)
         } catch (exception: CancellationException) {
             throw exception
-        } catch (_: Exception) {
+        } catch (exception: Exception) {
             return MobileAuthSessionResult(
                 null,
-                MobileAuthFailure.transport(MobileAuthEndpoint.TokenRefresh),
+                MobileAuthFailure.transport(
+                    MobileAuthEndpoint.TokenRefresh,
+                    safeTransportDiagnostic(exception),
+                ),
             )
         }
         if (response.statusCode !in 200..299) {

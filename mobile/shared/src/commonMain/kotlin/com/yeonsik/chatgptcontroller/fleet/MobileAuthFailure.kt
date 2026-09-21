@@ -22,11 +22,14 @@ public class MobileAuthFailure(
     public val endpoint: MobileAuthEndpoint,
     public val kind: MobileAuthFailureKind,
     public val statusCode: Int? = null,
+    public val safeDiagnostic: String? = null,
 ) {
     public val safeMessage: String
         get() = when (kind) {
             MobileAuthFailureKind.MissingSession -> "login is required"
-            MobileAuthFailureKind.Transport -> "authentication transport failure"
+            MobileAuthFailureKind.Transport ->
+                safeDiagnostic?.let { "authentication transport failure ($it)" }
+                    ?: "authentication transport failure"
             MobileAuthFailureKind.HttpNonSuccess -> "HTTP ${statusCode ?: "non-2xx"}"
             MobileAuthFailureKind.DeviceCodeDisabled -> "device code login is not enabled"
             MobileAuthFailureKind.PendingTimeout -> "device authorization timed out"
@@ -64,11 +67,18 @@ public class MobileAuthFailure(
         }
 
     override fun toString(): String =
-        "MobileAuthFailure(endpoint=$endpoint, kind=$kind, statusCode=$statusCode)"
+        "MobileAuthFailure(endpoint=$endpoint, kind=$kind, statusCode=$statusCode, safeDiagnostic=$safeDiagnostic)"
 
     public companion object {
-        public fun transport(endpoint: MobileAuthEndpoint): MobileAuthFailure =
-            MobileAuthFailure(endpoint, MobileAuthFailureKind.Transport)
+        public fun transport(
+            endpoint: MobileAuthEndpoint,
+            safeDiagnostic: String? = null,
+        ): MobileAuthFailure =
+            MobileAuthFailure(
+                endpoint = endpoint,
+                kind = MobileAuthFailureKind.Transport,
+                safeDiagnostic = safeDiagnostic,
+            )
 
         public fun malformed(endpoint: MobileAuthEndpoint): MobileAuthFailure =
             MobileAuthFailure(endpoint, MobileAuthFailureKind.MalformedResponse)
@@ -90,6 +100,9 @@ public class MobileAuthFailure(
         }
     }
 }
+
+internal fun safeTransportDiagnostic(exception: Exception): String =
+    exception::class.simpleName?.takeIf { it.isNotBlank() } ?: "Exception"
 
 public class DeviceCodeLoginResult(
     public val authorization: DeviceCodeAuthorization?,
