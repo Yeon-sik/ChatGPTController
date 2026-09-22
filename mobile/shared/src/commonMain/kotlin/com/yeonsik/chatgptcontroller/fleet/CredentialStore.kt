@@ -4,8 +4,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * Durable mobile Fleet state. The platform implementation stores the encoded
- * value in Android Keystore-backed encryption or iOS Keychain storage.
+ * Durable mobile Fleet state. This is the intentional current boundary between
+ * credential material and non-secret Fleet metadata (display names, snapshots,
+ * and timestamps): one encrypted/keychain-protected payload makes credential
+ * rotation and its matching snapshot atomic. A later physical split can occur
+ * behind this contract without changing coordinator use cases.
  *
  * Tokens are intentionally present only in this in-memory model and are never
  * included in toString output.
@@ -54,11 +57,14 @@ public class CredentialStoreException : Exception("secure credential store unava
     override fun toString(): String = "CredentialStoreException(<redacted>)"
 }
 
-public interface CredentialStore {
+public interface FleetSecureStateStore {
     public suspend fun load(): StoredFleetState?
     public suspend fun save(state: StoredFleetState)
     public suspend fun clear()
 }
+
+/** Compatibility name for existing host integrations. */
+public typealias CredentialStore = FleetSecureStateStore
 
 internal object CredentialStoreCodec {
     private val json = Json {
@@ -73,5 +79,9 @@ internal object CredentialStoreCodec {
     fun decode(payload: String): StoredFleetState = json.decodeFromString(payload)
 }
 
-/** Creates the platform secure store. Android requires an application Context. */
-public expect fun platformCredentialStore(context: Any? = null): CredentialStore
+/** Existing platform hook; implementations return the broader secure-state boundary. */
+public expect fun platformCredentialStore(context: Any? = null): FleetSecureStateStore
+
+/** Semantic factory for new callers. Android requires an application Context. */
+public fun platformFleetSecureStateStore(context: Any? = null): FleetSecureStateStore =
+    platformCredentialStore(context)

@@ -4,6 +4,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -78,7 +81,7 @@ public data class MobileFleetLoginStart(
  * explicit and injected so tests cannot accidentally write to a real store.
  */
 public class MobileFleetCoordinator(
-    private val credentialStore: CredentialStore,
+    private val credentialStore: FleetSecureStateStore,
     private val deviceCodeAuthClientFactory: () -> DeviceCodeAuthClient = {
         DeviceCodeAuthClient()
     },
@@ -92,9 +95,14 @@ public class MobileFleetCoordinator(
     private val accountsMutex = Mutex()
     private val accounts = LinkedHashMap<String, AccountRecord>()
     private var storageError: String? = null
+    private val snapshotPublisher = MutableStateFlow(MobileFleetSnapshot(emptyList()))
 
+    /** Immutable, concurrency-safe projection for foreground and job consumers. */
+    public val snapshots: StateFlow<MobileFleetSnapshot> = snapshotPublisher.asStateFlow()
+
+    /** Returns the last immutable publication; it never reads mutable records. */
     public fun currentSnapshot(): MobileFleetSnapshot =
-        snapshotUnsafe()
+        snapshotPublisher.value
 
     public suspend fun restoreAndQuery(): MobileFleetSnapshot {
         val stored = try {
@@ -104,7 +112,7 @@ public class MobileFleetCoordinator(
                 accounts.clear()
                 storageError = "secure credential store unavailable"
             }
-            return currentSnapshot()
+            return publishSnapshot()
         }
 
         accountsMutex.withLock {
@@ -209,8 +217,10 @@ public class MobileFleetCoordinator(
                 },
                 started.failure?.safeMessage ?: "login could not be started",
             )
+            publishSnapshot()
             return MobileFleetLoginStart(record.profileId, null, started.failure)
         }
+        publishSnapshot()
         return MobileFleetLoginStart(record.profileId, started.authorization, null)
     }
     public suspend fun completeAccountLogin(
@@ -248,7 +258,7 @@ public class MobileFleetCoordinator(
                 }
             }
         }
-        return currentSnapshot()
+        return publishSnapshot()
     }
     public suspend fun queryAccount(profileId: String): MobileFleetSnapshot {
         val record = findAccount(profileId) ?: return currentSnapshot()
@@ -259,7 +269,7 @@ public class MobileFleetCoordinator(
                 persistAccountState(profileId, record)
             }
         }
-        return currentSnapshot()
+        return publishSnapshot()
     }
     public suspend fun refreshAccount(profileId: String): MobileFleetSnapshot {
         val record = findAccount(profileId) ?: return currentSnapshot()
@@ -277,7 +287,7 @@ public class MobileFleetCoordinator(
                 persistAccountState(profileId, record)
             }
         }
-        return currentSnapshot()
+        return publishSnapshot()
     }
     public suspend fun queryAll(): MobileFleetSnapshot {
         val ids = accountsMutex.withLock { accounts.keys.toList() }
@@ -286,7 +296,7 @@ public class MobileFleetCoordinator(
                 async { queryAccount(profileId) }
             }.awaitAll()
         }
-        return currentSnapshot()
+        return publishSnapshot()
     }
 
     public suspend fun refreshAll(): MobileFleetSnapshot {
@@ -296,7 +306,7 @@ public class MobileFleetCoordinator(
                 async { refreshAccount(profileId) }
             }.awaitAll()
         }
-        return currentSnapshot()
+        return publishSnapshot()
     }
 
     /**
@@ -326,7 +336,7 @@ public class MobileFleetCoordinator(
                 }
             }
         }
-        return currentSnapshot()
+        return publishSnapshot()
     }
     public suspend fun renameAccount(
         profileId: String,
@@ -344,6 +354,7 @@ public class MobileFleetCoordinator(
                 persistAccountState(profileId, record)
             }
         }
+        publishSnapshot()
         return true
     }
     public suspend fun logoutAccount(profileId: String): MobileFleetSnapshot {
@@ -361,7 +372,7 @@ public class MobileFleetCoordinator(
                 persistAccountState(profileId, record)
             }
         }
-        return currentSnapshot()
+        return publishSnapshot()
     }
     public suspend fun removeAccount(profileId: String): MobileFleetSnapshot {
         val record = findAccount(profileId) ?: return currentSnapshot()
@@ -372,7 +383,7 @@ public class MobileFleetCoordinator(
                 persistAccountState(profileId, null)
             }
         }
-        return currentSnapshot()
+        return publishSnapshot()
     }
     private suspend fun <T> withAccountGate(
         profileId: String,
@@ -560,11 +571,16 @@ public class MobileFleetCoordinator(
             directUsageClient = directUsageClientFactory(),
         )
 
-    private fun snapshotUnsafe(): MobileFleetSnapshot =
-        MobileFleetSnapshot(
-            accounts = accounts.values.map { it.toProjection() },
-            storageError = storageError,
-        )
+    private suspend fun publishSnapshot(): MobileFleetSnapshot {
+        val snapshot = accountsMutex.withLock {
+            MobileFleetSnapshot(
+                accounts = accounts.values.map { it.toProjection() },
+                storageError = storageError,
+            )
+        }
+        snapshotPublisher.value = snapshot
+        return snapshot
+    }
 
     private companion object {
         val processAccountGatesMutex = Mutex()

@@ -4024,6 +4024,8 @@ await using (var coordinator = new ControlTowerCoordinator(
         "thread-list failure does not record successful sync");
 }
 
+AccountFleetContractParity.Run(Check);
+
 if (failures.Count > 0)
 {
     Console.Error.WriteLine("FAILED: " + string.Join(", ", failures));

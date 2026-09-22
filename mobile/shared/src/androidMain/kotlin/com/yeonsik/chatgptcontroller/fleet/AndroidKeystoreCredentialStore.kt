@@ -13,7 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-public actual fun platformCredentialStore(context: Any?): CredentialStore {
+public actual fun platformCredentialStore(context: Any?): FleetSecureStateStore {
     val applicationContext = (context as? Context)?.applicationContext
         ?: throw IllegalArgumentException("Android application context is required")
     return AndroidKeystoreCredentialStore(applicationContext)
@@ -26,7 +26,7 @@ public actual fun platformCredentialStore(context: Any?): CredentialStore {
  */
 private class AndroidKeystoreCredentialStore(
     context: Context,
-) : CredentialStore {
+) : FleetSecureStateStore {
     private val preferences = context.getSharedPreferences(
         PREFERENCES_NAME,
         Context.MODE_PRIVATE,

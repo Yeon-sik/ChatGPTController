@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "name": "canonical default maps exact five-hour and weekly windows",
+  "input": {
+    "defaultQuota": {
+      "windows": [
+        { "usedPercent": 25.0, "windowDurationMins": 300, "resetsAtUnixSeconds": 1900003600 },
+        { "usedPercent": 10.0, "remainingPercent": 90.0, "windowDurationMins": 10080, "resetsAtUnixSeconds": 1900604800 }
+      ]
+    },
+    "additionalQuota": [
+      { "usedPercent": 99.0, "windowDurationMins": 300, "resetsAtUnixSeconds": 1999999999 }
+    ],
+    "resetCredits": { "availableCount": 2 }
+  },
+  "expected": {
+    "fiveHour": { "usedPercent": 25.0, "remainingPercent": 75.0, "resetsAtUnixSeconds": 1900003600, "observedResetsAtUnixSeconds": 1900003600, "timingState": "Exact" },
+    "weekly": { "usedPercent": 10.0, "remainingPercent": 90.0, "resetsAtUnixSeconds": 1900604800, "observedResetsAtUnixSeconds": 1900604800, "timingState": "Exact" },
+    "resetCredits": { "availableCount": 2 }
+  }
+}

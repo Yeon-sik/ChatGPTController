@@ -266,7 +266,7 @@ class MobileFleetCoordinatorTest {
 
     private class FakeCredentialStore(
         var state: StoredFleetState?,
-    ) : CredentialStore {
+    ) : FleetSecureStateStore {
         override suspend fun load(): StoredFleetState? = state
         override suspend fun save(state: StoredFleetState) {
             this.state = state
