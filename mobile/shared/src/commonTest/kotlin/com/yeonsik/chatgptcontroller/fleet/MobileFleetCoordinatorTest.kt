@@ -139,6 +139,60 @@ class MobileFleetCoordinatorTest {
     }
 
     @Test
+    fun cancelNewLoginRemovesTransientProfileWithoutPersistingCredentials() = runTest {
+        val store = FakeCredentialStore(null)
+        val coordinator = coordinatorFor(
+            store = store,
+            directEngines = engineQueue(QueueEngine()),
+            deviceCodeEngines = engineQueue(
+                QueueEngine(
+                    DirectHttpResponse(
+                        200,
+                        """{"device_auth_id":"device-auth-secret","user_code":"ABCD-1234","interval":"0"}""",
+                    ),
+                ),
+            ),
+        )
+
+        val started = coordinator.beginAccountLogin("Temporary")
+        val profileId = assertNotNull(started.profileId)
+        assertTrue(started.succeeded)
+
+        val cancelled = coordinator.cancelAccountLogin(profileId)
+
+        assertTrue(cancelled.accounts.isEmpty())
+        assertEquals(null, store.state)
+        assertFalse(started.toString().contains("device-auth-secret"))
+        assertFalse(started.toString().contains("ABCD-1234"))
+    }
+    @Test
+    fun cancelExistingLoginKeepsThePriorSession() = runTest {
+        val store = FakeCredentialStore(
+            StoredFleetState(accounts = listOf(storedAccount("one", "Existing", "account-one"))),
+        )
+        val coordinator = coordinatorFor(
+            store = store,
+            directEngines = engineQueue(successEngine(1.0, 2.0)),
+            deviceCodeEngines = engineQueue(
+                QueueEngine(
+                    DirectHttpResponse(
+                        200,
+                        """{"device_auth_id":"device-auth-secret","user_code":"ABCD-1234","interval":"0"}""",
+                    ),
+                ),
+            ),
+        )
+        coordinator.restoreAndQuery()
+
+        val started = coordinator.beginAccountLogin("Existing", "one")
+        val cancelled = coordinator.cancelAccountLogin("one")
+        val account = cancelled.accounts.single()
+
+        assertTrue(started.succeeded)
+        assertEquals(MobileFleetAuthState.Connected, account.authState)
+        assertTrue(store.state?.accounts?.single()?.hasCredential == true)
+    }
+    @Test
     fun logoutAndRemoveDeleteStoredCredential() = runTest {
         val store = FakeCredentialStore(
             StoredFleetState(accounts = listOf(storedAccount("one", "One", "account-one"))),
@@ -160,9 +214,14 @@ class MobileFleetCoordinatorTest {
         store: FakeCredentialStore,
         directEngines: ArrayDeque<DirectHttpEngine>,
         refreshEngines: ArrayDeque<DirectHttpEngine> = ArrayDeque(),
+        deviceCodeEngines: ArrayDeque<DirectHttpEngine> = ArrayDeque(),
     ): MobileFleetCoordinator = MobileFleetCoordinator(
         credentialStore = store,
-        deviceCodeAuthClientFactory = { DeviceCodeAuthClient(QueueEngine()) },
+        deviceCodeAuthClientFactory = {
+            DeviceCodeAuthClient(
+                if (deviceCodeEngines.isEmpty()) QueueEngine() else deviceCodeEngines.removeFirst(),
+            )
+        },
         tokenRefreshClientFactory = {
             TokenRefreshClient(
                 if (refreshEngines.isEmpty()) QueueEngine() else refreshEngines.removeFirst(),

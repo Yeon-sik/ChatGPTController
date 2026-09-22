@@ -299,6 +299,35 @@ public class MobileFleetCoordinator(
         return currentSnapshot()
     }
 
+    /**
+     * Drops a never-completed new login, or restores the previous state of an
+     * existing profile. Device-code data is UI memory only and is never stored.
+     */
+    public suspend fun cancelAccountLogin(profileId: String): MobileFleetSnapshot {
+        val record = findAccount(profileId) ?: return currentSnapshot()
+        withAccountGate(profileId) {
+            record.operationMutex.withLock {
+                reloadRecordFromStore(record)
+                if (!record.isPersisted && !record.coordinator.hasSession()) {
+                    accountsMutex.withLock { accounts.remove(profileId) }
+                    persistAccountState(profileId, null)
+                    return@withLock
+                }
+
+                record.authState = if (record.coordinator.hasSession()) {
+                    MobileFleetAuthState.Connected
+                } else {
+                    MobileFleetAuthState.LoginRequired
+                }
+                record.error = null
+                record.stale = record.snapshot != null
+                if (record.isPersisted) {
+                    persistAccountState(profileId, record)
+                }
+            }
+        }
+        return currentSnapshot()
+    }
     public suspend fun renameAccount(
         profileId: String,
         displayName: String,

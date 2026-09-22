@@ -44,6 +44,21 @@ class MobileAuthLifecycleTest {
     }
 
     @Test
+    fun deviceCodeLinkShareContainsOnlyPublicVerificationUrl() = runTest {
+        val engine = FakeHttpEngine(
+            DirectHttpResponse(200, """{"device_auth_id":"device-auth-secret","user_code":"ABCD-1234","interval":"0"}"""),
+        )
+        val authorization = assertNotNull(DeviceCodeAuthClient(engine).requestDeviceCode().authorization)
+
+        val share = authorization.linkShare()
+
+        assertTrue(share.text.contains(authorization.verificationUrl))
+        assertFalse(share.text.contains(authorization.userCode))
+        assertFalse(share.text.contains("device-auth-secret"))
+        assertFalse(share.toString().contains(authorization.userCode))
+        assertFalse(share.toString().contains("device-auth-secret"))
+    }
+    @Test
     fun pendingPollingAcceptsForbiddenAndNotFoundBeforeSuccess() = runTest {
         val engine = FakeHttpEngine(
             DirectHttpResponse(200, """{"device_auth_id":"device-auth","usercode":"ABCD-1234","interval":"0"}"""),

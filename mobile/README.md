@@ -37,6 +37,8 @@ Desktop and mobile use independent OAuth sessions. The mobile client never reads
 
 The foreground UI supports adding, renaming, refreshing, reauthenticating, logging out, and removing accounts. It shows only display names and quota projections. Reset countdowns are calculated locally from the server-provided `resetAt`; no server polling is used for the countdown.
 
+When starting a device-code login, the user selects either **Log in on this device** or **Share link**. Share link emits only the public verification URL; it never includes the one-time user code, device-auth identifier, profile ID, token, or account ID. The one-time code remains visible only in the originating app and must be typed manually into the browser opened from the shared URL. Android applies `FLAG_SECURE` while this panel is visible to exclude it from screenshots and recent-app previews. Cancelling a new login removes its transient profile; no device-code state is persisted.
+
 A usage `401` performs at most one refresh and one usage retry. Successful refresh rotation replaces the stored refresh token when the issuer returns one. Expired, reused/exhausted, revoked, invalid-grant, account-mismatch, and invalid-identity failures require reauthentication. Transport and other retryable failures keep the last snapshot marked stale.
 
 Android `JobScheduler` and iOS `BGAppRefreshTask` request best-effort refresh at a six-hour minimum interval. The OS may defer or skip background work; this is not a guarantee and is not a tight polling loop.

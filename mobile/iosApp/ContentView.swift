@@ -3,13 +3,31 @@ import UIKit
 import FleetShared
 
 struct ContentView: View {
+    private enum LoginLaunchMode: Equatable {
+        case thisDevice
+        case linkShare
+    }
+
+    private struct LoginRequest {
+        let displayName: String
+        let existingProfileId: String?
+    }
+
+    private struct SharePayload: Identifiable {
+        let id = UUID()
+        let linkShare: DeviceCodeLinkShare
+    }
+
     @Environment(\.scenePhase) private var scenePhase
     @State private var coordinator = MobileFleetRuntime.shared.createCoordinator(context: nil)
     @State private var snapshot: MobileFleetSnapshot?
     @State private var status = "계정 복원 중..."
     @State private var displayName = ""
+    @State private var loginRequest: LoginRequest?
     @State private var pendingProfileId: String?
     @State private var pendingAuthorization: DeviceCodeAuthorization?
+    @State private var pendingLaunchMode: LoginLaunchMode?
+    @State private var sharePayload: SharePayload?
     @State private var loginInProgress = false
     @State private var accountToRemove: MobileFleetAccount?
     @State private var accountToRename: MobileFleetAccount?
@@ -24,7 +42,7 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                     TextField("표시 이름", text: $displayName)
                     Button("+ 계정 추가") {
-                        beginLogin(existingProfileId: nil)
+                        requestLogin(displayName: displayName, existingProfileId: nil)
                     }
                     Button("전체 새로고침") {
                         refreshAll()
@@ -43,8 +61,21 @@ struct ContentView: View {
                             .textSelection(.enabled)
                         Text("One-time code: \(authorization.userCode)")
                             .font(.headline)
-                        Button("승인 완료 - 로그인 마무리") {
+                        if pendingLaunchMode == .linkShare {
+                            Text("보안: 공유되는 내용에는 링크만 있습니다. 이 코드는 누구에게도 보내지 말고, 링크를 연 브라우저에 직접 입력하세요.")
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        } else {
+                            Text("보안: 이 일회용 코드는 이 기기에만 표시됩니다.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        Button("연결 확인") {
                             completeLogin()
+                        }
+                        .disabled(loginInProgress)
+                        Button("인증 취소", role: .destructive) {
+                            cancelLogin()
                         }
                         .disabled(loginInProgress)
                     }
@@ -62,6 +93,24 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Account Fleet")
+            .confirmationDialog(
+                "ChatGPT 계정 연결",
+                isPresented: Binding(
+                    get: { loginRequest != nil },
+                    set: { if !$0 { loginRequest = nil } }
+                ),
+                presenting: loginRequest
+            ) { _ in
+                Button("이 기기에서 로그인") {
+                    startLogin(mode: .thisDevice)
+                }
+                Button("링크 공유") {
+                    startLogin(mode: .linkShare)
+                }
+                Button("취소", role: .cancel) {}
+            } message: { _ in
+                Text("링크 공유에는 URL만 포함됩니다. 일회용 코드는 이 앱에만 표시되고, 브라우저에 직접 입력해야 합니다.")
+            }
             .confirmationDialog(
                 "계정을 제거할까요?",
                 isPresented: Binding(
@@ -94,9 +143,15 @@ struct ContentView: View {
                 Text("credential과 계정 ID는 변경하지 않습니다.")
             }
         }
+        .sheet(item: $sharePayload) { payload in
+            DeviceCodeLinkShareSheet(linkShare: payload.linkShare)
+        }
         .onAppear { restore() }
         .onChange(of: scenePhase) { phase in
-            if phase == .active, pendingAuthorization != nil, !loginInProgress {
+            if phase == .active,
+               pendingAuthorization != nil,
+               pendingLaunchMode == .thisDevice,
+               !loginInProgress {
                 completeLogin()
             }
         }
@@ -130,7 +185,9 @@ struct ContentView: View {
                     renameText = account.displayName
                     accountToRename = account
                 }
-                Button("재로그인") { beginLogin(existingProfileId: account.profileId) }
+                Button("재로그인") {
+                    requestLogin(displayName: account.displayName, existingProfileId: account.profileId)
+                }
                 Button("로그아웃") { logout(account) }
                 Button("제거", role: .destructive) { accountToRemove = account }
             }
@@ -149,13 +206,21 @@ struct ContentView: View {
         }
     }
 
-    private func beginLogin(existingProfileId: String?) {
+    private func requestLogin(displayName: String, existingProfileId: String?) {
         let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let requestedName = name.isEmpty ? "모바일 계정" : name
+        loginRequest = LoginRequest(
+            displayName: name.isEmpty ? "모바일 계정" : name,
+            existingProfileId: existingProfileId
+        )
+    }
+
+    private func startLogin(mode: LoginLaunchMode) {
+        guard let request = loginRequest else { return }
+        loginRequest = nil
         status = "기기 코드 인증을 준비하는 중..."
         coordinator.beginAccountLogin(
-            displayName: requestedName,
-            existingProfileId: existingProfileId
+            displayName: request.displayName,
+            existingProfileId: request.existingProfileId
         ) { started, _ in
             DispatchQueue.main.async {
                 guard let started,
@@ -167,10 +232,34 @@ struct ContentView: View {
                 }
                 pendingProfileId = profileId
                 pendingAuthorization = authorization
-                status = "브라우저에서 승인한 뒤 앱으로 돌아오세요."
-                if let url = URL(string: authorization.verificationUrl) {
-                    UIApplication.shared.open(url)
+                pendingLaunchMode = mode
+                if mode == .thisDevice {
+                    status = "브라우저에서 승인한 뒤 앱으로 돌아오세요."
+                    if let url = URL(string: authorization.verificationUrl) {
+                        UIApplication.shared.open(url)
+                    }
+                } else {
+                    sharePayload = SharePayload(linkShare: authorization.linkShare())
+                    status = "공유한 링크를 원하는 계정의 브라우저에서 열고, 이 화면의 코드를 직접 입력한 뒤 연결 확인을 누르세요."
                 }
+            }
+        }
+    }
+
+    private func clearPendingLogin() {
+        pendingProfileId = nil
+        pendingAuthorization = nil
+        pendingLaunchMode = nil
+    }
+
+    private func cancelLogin() {
+        guard let profileId = pendingProfileId, !loginInProgress else { return }
+        status = "인증을 취소하는 중..."
+        coordinator.cancelAccountLogin(profileId: profileId) { updated, _ in
+            DispatchQueue.main.async {
+                snapshot = updated
+                clearPendingLogin()
+                status = "인증을 취소했습니다. 일회용 코드는 저장되지 않았습니다."
             }
         }
     }
@@ -188,8 +277,7 @@ struct ContentView: View {
             DispatchQueue.main.async {
                 loginInProgress = false
                 snapshot = updated
-                pendingProfileId = nil
-                pendingAuthorization = nil
+                clearPendingLogin()
                 let state = updated?.accounts.first(where: { $0.profileId == profileId })
                     .map { String(describing: $0.authState).lowercased() }
                 status = state == "connected"
@@ -272,6 +360,7 @@ struct ContentView: View {
         if minutes > 0 { return "\(minutes)분 \(remainingSeconds)초 후" }
         return "\(remainingSeconds)초 후"
     }
+
     private func statusLabel(_ account: MobileFleetAccount) -> String {
         let raw = String(describing: account.authState).lowercased()
         let base: String

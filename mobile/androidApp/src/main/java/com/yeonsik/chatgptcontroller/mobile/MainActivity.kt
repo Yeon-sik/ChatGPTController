@@ -2,6 +2,7 @@ package com.yeonsik.chatgptcontroller.mobile
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -10,6 +11,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -17,6 +19,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.yeonsik.chatgptcontroller.fleet.AndroidBrowserLauncher
 import com.yeonsik.chatgptcontroller.fleet.DeviceCodeAuthorization
+import com.yeonsik.chatgptcontroller.fleet.DeviceCodeLinkShare
 import com.yeonsik.chatgptcontroller.fleet.FleetQuotaSnapshot
 import com.yeonsik.chatgptcontroller.fleet.FleetQuotaWindow
 import com.yeonsik.chatgptcontroller.fleet.MobileFleetAccount
@@ -48,14 +51,22 @@ class MainActivity : Activity() {
     private var loginPanel: LinearLayout? = null
     private var loginUrlText: TextView? = null
     private var loginCodeText: TextView? = null
+    private var loginWarningText: TextView? = null
     private var approveButton: Button? = null
+    private var cancelLoginButton: Button? = null
     private var refreshAllButton: Button? = null
     private var pendingProfileId: String? = null
     private var pendingAuthorization: DeviceCodeAuthorization? = null
+    private var pendingLaunchMode: LoginLaunchMode? = null
     private var browserOpened = false
     private var loginPolling = false
     private var loginJob: Job? = null
     private var tickerJob: Job? = null
+
+    private enum class LoginLaunchMode {
+        ThisDevice,
+        LinkShare,
+    }
 
     private val dateFormatter = DateTimeFormatter.ofPattern("MM/dd HH:mm:ss")
         .withZone(ZoneId.systemDefault())
@@ -119,14 +130,26 @@ class MainActivity : Activity() {
             textSize = 18f
             setPadding(16, 4, 16, 4)
         }
+        loginWarningText = TextView(this).apply {
+            setTextColor(Color.rgb(156, 54, 54))
+            setPadding(16, 4, 16, 4)
+        }
         approveButton = Button(this).apply {
-            text = "승인 완료 - 로그인 마무리"
+            text = "연결 확인"
             isEnabled = false
             setOnClickListener { completePendingLogin() }
         }
+        cancelLoginButton = Button(this).apply {
+            text = "인증 취소"
+            setOnClickListener { cancelPendingLogin() }
+        }
+        val loginActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        loginActions.addView(approveButton, weightedButtonParams())
+        loginActions.addView(cancelLoginButton, weightedButtonParams())
         loginPanel?.addView(loginUrlText, matchParentWrapContent())
         loginPanel?.addView(loginCodeText, matchParentWrapContent())
-        loginPanel?.addView(approveButton, matchParentWrapContent())
+        loginPanel?.addView(loginWarningText, matchParentWrapContent())
+        loginPanel?.addView(loginActions, matchParentWrapContent())
         root.addView(loginPanel, matchParentWrapContent())
 
         accountsContainer = LinearLayout(this).apply {
@@ -181,21 +204,42 @@ class MainActivity : Activity() {
             .setMessage("표시 이름만 입력합니다. 인증 정보는 앱의 보안 저장소에만 저장됩니다.")
             .setView(input)
             .setNegativeButton("취소", null)
-            .setPositiveButton("로그인", null)
+            .setPositiveButton("다음", null)
             .create()
             .also { dialog ->
                 dialog.setOnShowListener {
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         val name = input.text.toString().trim()
                         dialog.dismiss()
-                        beginLogin(name, null)
+                        showLoginMethodDialog(name, null)
                     }
                 }
                 dialog.show()
             }
     }
 
-    private fun beginLogin(displayName: String, existingProfileId: String?) {
+    private fun showLoginMethodDialog(displayName: String, existingProfileId: String?) {
+        AlertDialog.Builder(this)
+            .setTitle("ChatGPT 계정 연결")
+            .setMessage(
+                "이 기기에서 로그인하거나, 원하는 ChatGPT 계정이 로그인된 브라우저에서 " +
+                    "검증 링크를 여세요. 링크 공유에는 일회용 코드가 포함되지 않습니다.",
+            )
+            .setPositiveButton("이 기기에서 로그인") { _, _ ->
+                beginLogin(displayName, existingProfileId, LoginLaunchMode.ThisDevice)
+            }
+            .setNeutralButton("링크 공유") { _, _ ->
+                beginLogin(displayName, existingProfileId, LoginLaunchMode.LinkShare)
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun beginLogin(
+        displayName: String,
+        existingProfileId: String?,
+        launchMode: LoginLaunchMode,
+    ) {
         statusText?.text = "기기 코드 인증을 준비하는 중..."
         screenScope.launch {
             val started = fleet.beginAccountLogin(displayName, existingProfileId)
@@ -208,18 +252,86 @@ class MainActivity : Activity() {
             }
             pendingProfileId = profileId
             pendingAuthorization = authorization
-            loginUrlText?.text = "Verification URL: ${authorization.verificationUrl}"
-            loginCodeText?.text = "One-time code: ${authorization.userCode}"
-            loginPanel?.visibility = View.VISIBLE
-            val opened = AndroidBrowserLauncher(this@MainActivity)
-                .open(authorization.verificationUrl)
-            browserOpened = opened
-            approveButton?.isEnabled = !opened
-            statusText?.text = if (opened) {
-                "브라우저에서 승인한 뒤 이 앱으로 돌아오면 자동으로 확인합니다."
-            } else {
-                "URL을 열어 승인한 뒤 승인 완료 버튼을 누르세요."
+            pendingLaunchMode = launchMode
+            showPendingLogin(authorization, launchMode)
+            when (launchMode) {
+                LoginLaunchMode.ThisDevice -> {
+                    val opened = AndroidBrowserLauncher(this@MainActivity)
+                        .open(authorization.verificationUrl)
+                    browserOpened = opened
+                    approveButton?.isEnabled = !opened
+                    statusText?.text = if (opened) {
+                        "브라우저에서 승인한 뒤 이 앱으로 돌아오면 자동으로 확인합니다."
+                    } else {
+                        "URL을 열어 승인한 뒤 연결 확인을 누르세요."
+                    }
+                }
+                LoginLaunchMode.LinkShare -> {
+                    browserOpened = false
+                    approveButton?.isEnabled = true
+                    shareVerificationLink(authorization.linkShare())
+                    statusText?.text =
+                        "공유한 링크를 원하는 계정의 브라우저에서 열고, 이 화면의 코드를 직접 입력한 뒤 연결 확인을 누르세요."
+                }
             }
+        }
+    }
+
+    private fun showPendingLogin(
+        authorization: DeviceCodeAuthorization,
+        launchMode: LoginLaunchMode,
+    ) {
+        loginUrlText?.text = "Verification URL: ${authorization.verificationUrl}"
+        loginCodeText?.text = "One-time code: ${authorization.userCode}"
+        loginWarningText?.text = if (launchMode == LoginLaunchMode.LinkShare) {
+            "보안: 공유되는 내용에는 링크만 있습니다. 이 코드는 누구에게도 보내지 말고, 링크를 연 브라우저에 직접 입력하세요."
+        } else {
+            "보안: 이 일회용 코드는 이 기기에만 표시됩니다."
+        }
+        loginPanel?.visibility = View.VISIBLE
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE,
+        )
+    }
+
+    private fun shareVerificationLink(linkShare: DeviceCodeLinkShare) {
+        try {
+            startActivity(
+                Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, linkShare.text)
+                    },
+                    "검증 링크 공유",
+                ),
+            )
+        } catch (_: Exception) {
+            statusText?.text = "공유 창을 열 수 없습니다. 표시된 Verification URL을 직접 여세요."
+        }
+    }
+
+    private fun clearPendingLoginUi() {
+        pendingProfileId = null
+        pendingAuthorization = null
+        pendingLaunchMode = null
+        browserOpened = false
+        loginPanel?.visibility = View.GONE
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun cancelPendingLogin() {
+        val profileId = pendingProfileId ?: return
+        if (loginPolling) return
+        approveButton?.isEnabled = false
+        cancelLoginButton?.isEnabled = false
+        statusText?.text = "인증을 취소하는 중..."
+        screenScope.launch {
+            val snapshot = fleet.cancelAccountLogin(profileId)
+            render(snapshot)
+            clearPendingLoginUi()
+            statusText?.text = "인증을 취소했습니다. 일회용 코드는 저장되지 않았습니다."
+            cancelLoginButton?.isEnabled = true
         }
     }
 
@@ -230,6 +342,7 @@ class MainActivity : Activity() {
 
         loginPolling = true
         approveButton?.isEnabled = false
+        cancelLoginButton?.isEnabled = false
         statusText?.text = "승인 상태를 확인하는 중..."
         loginJob = screenScope.launch {
             try {
@@ -241,16 +354,14 @@ class MainActivity : Activity() {
                 } else {
                     "로그인 실패: ${account?.error?.safeMessage ?: "인증 결과를 확인할 수 없습니다."}"
                 }
-                pendingProfileId = null
-                pendingAuthorization = null
-                browserOpened = false
-                loginPanel?.visibility = View.GONE
+                clearPendingLoginUi()
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } finally {
                 loginPolling = false
                 loginJob = null
                 approveButton?.isEnabled = pendingAuthorization != null
+                cancelLoginButton?.isEnabled = pendingAuthorization != null
             }
         }
     }
@@ -395,7 +506,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 if (account.authState == MobileFleetAuthState.AuthenticationRequired ||
                     account.authState == MobileFleetAuthState.LoginRequired) {
-                    beginLogin(account.displayName, account.profileId)
+                    showLoginMethodDialog(account.displayName, account.profileId)
                 } else {
                     logoutAccount(account)
                 }
@@ -493,7 +604,7 @@ class MainActivity : Activity() {
         super.onResume()
         startTicker()
         if (pendingAuthorization != null && pendingProfileId != null &&
-            browserOpened && !loginPolling) {
+            pendingLaunchMode == LoginLaunchMode.ThisDevice && browserOpened && !loginPolling) {
             completePendingLogin()
         }
     }
@@ -541,8 +652,7 @@ class MainActivity : Activity() {
         }
 
     override fun onDestroy() {
-        pendingProfileId = null
-        pendingAuthorization = null
+        clearPendingLoginUi()
         loginJob?.cancel()
         tickerJob?.cancel()
         screenScope.cancel()
@@ -551,7 +661,9 @@ class MainActivity : Activity() {
         loginPanel = null
         loginUrlText = null
         loginCodeText = null
+        loginWarningText = null
         approveButton = null
+        cancelLoginButton = null
         refreshAllButton = null
         super.onDestroy()
     }
