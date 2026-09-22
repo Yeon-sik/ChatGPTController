@@ -1,17 +1,22 @@
 package com.yeonsik.chatgptcontroller.fleet
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 public enum class QuotaWindowKind {
     FiveHour,
     Weekly,
     Other,
 }
 
+@Serializable
 public enum class QuotaResetTimingState {
     Exact,
     NotStartedUnknown,
     Unknown,
 }
 
+@Serializable
 public data class FleetQuotaWindow(
     public val kind: QuotaWindowKind,
     public val sourceLimitId: String?,
@@ -25,6 +30,7 @@ public data class FleetQuotaWindow(
     public val resetTimingNote: String? = null,
 )
 
+@Serializable
 public data class FleetResetCredit(
     public val status: String?,
     public val resetType: String?,
@@ -33,11 +39,13 @@ public data class FleetResetCredit(
     public val title: String?,
 )
 
+@Serializable
 public data class FleetResetCredits(
     public val availableCount: Long?,
     public val credits: List<FleetResetCredit>?,
 )
 
+@Serializable
 public data class FleetQuotaSnapshot(
     public val fiveHour: FleetQuotaWindow?,
     public val weekly: FleetQuotaWindow?,

@@ -47,6 +47,9 @@ android {
 }
 
 tasks.named<Test>("jvmTest") {
+    // The v1 contract remains outside either runtime so Desktop and KMP read
+    // the identical source fixtures instead of copied test resources.
+    workingDir = rootProject.projectDir.parentFile
     val kotlinTestClasses = layout.buildDirectory.dir("classes/kotlin/jvm/test")
     testClassesDirs = files(
         kotlinTestClasses,

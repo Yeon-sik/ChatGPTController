@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "name": "moving unused reset is not-started unknown after thirty seconds",
+  "previous": {
+    "windows": [
+      { "usedPercent": 0.0, "windowDurationMins": 300, "resetsAtUnixSeconds": 1900003600 }
+    ]
+  },
+  "input": {
+    "defaultQuota": {
+      "windows": [
+        { "usedPercent": 0.0, "windowDurationMins": 300, "resetsAtUnixSeconds": 1900003631 }
+      ]
+    }
+  },
+  "expected": {
+    "fiveHour": { "usedPercent": 0.0, "remainingPercent": 100.0, "resetsAtUnixSeconds": null, "observedResetsAtUnixSeconds": 1900003631, "timingState": "NotStartedUnknown" },
+    "weekly": null,
+    "resetCredits": null
+  }
+}

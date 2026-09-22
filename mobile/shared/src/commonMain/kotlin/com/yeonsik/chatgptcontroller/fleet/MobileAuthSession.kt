@@ -1,8 +1,8 @@
 package com.yeonsik.chatgptcontroller.fleet
 
 /**
- * One in-memory ChatGPT OAuth session. M1 deliberately has no serialization or
- * persistence path; the coordinator drops this object when the app exits.
+ * One in-memory ChatGPT OAuth session. Production persistence is performed only
+ * by the injected platform CredentialStore; this type has no serialization API.
  */
 public class MobileAuthSession(
     public val accessToken: String,

@@ -4,10 +4,12 @@ on:
   pull_request:
     paths:
       - "mobile/**"
+      - "contracts/account-fleet/**"
       - ".github/workflows/mobile-kmp.yml"
   push:
     paths:
       - "mobile/**"
+      - "contracts/account-fleet/**"
       - ".github/workflows/mobile-kmp.yml"
   workflow_dispatch:
 

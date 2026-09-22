@@ -47,12 +47,29 @@ private fun formBody(vararg values: Pair<String, String>): String =
         "${encodeFormComponent(key)}=${encodeFormComponent(value)}"
     }
 
+/** A share payload that intentionally contains only the public verification URL. */
+public class DeviceCodeLinkShare internal constructor(
+    public val text: String,
+) {
+    override fun toString(): String = "DeviceCodeLinkShare(text=<redacted>)"
+}
+
 public class DeviceCodeAuthorization internal constructor(
     public val verificationUrl: String,
     public val userCode: String,
     internal val deviceAuthId: String,
     internal val intervalSeconds: Long,
 ) {
+    /**
+     * Produces a URL-only handoff payload. The one-time code and device auth ID
+     * stay in the originating app and must be entered manually in the browser.
+     */
+    public fun linkShare(): DeviceCodeLinkShare = DeviceCodeLinkShare(
+        text = "Open this ChatGPT device verification page in the browser for the intended account:\n" +
+            "$verificationUrl\n\n" +
+            "Enter the one-time code shown only in the originating app.",
+    )
+
     override fun toString(): String =
         "DeviceCodeAuthorization(verificationUrl=<redacted>, userCode=<redacted>)"
 }

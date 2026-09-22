@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "name": "additional model quota cannot replace canonical default quota",
+  "input": {
+    "defaultQuota": {
+      "windows": [
+        { "usedPercent": 4.0, "windowDurationMins": 300, "resetsAtUnixSeconds": 1900003600 },
+        { "usedPercent": 11.0, "windowDurationMins": 10080, "resetsAtUnixSeconds": 1900604800 }
+      ]
+    },
+    "additionalQuota": [
+      { "usedPercent": 99.0, "windowDurationMins": 300, "resetsAtUnixSeconds": 1999999999 }
+    ]
+  },
+  "expected": {
+    "fiveHour": { "usedPercent": 4.0, "remainingPercent": 96.0, "resetsAtUnixSeconds": 1900003600, "observedResetsAtUnixSeconds": 1900003600, "timingState": "Exact" },
+    "weekly": { "usedPercent": 11.0, "remainingPercent": 89.0, "resetsAtUnixSeconds": 1900604800, "observedResetsAtUnixSeconds": 1900604800, "timingState": "Exact" },
+    "resetCredits": null
+  }
+}
