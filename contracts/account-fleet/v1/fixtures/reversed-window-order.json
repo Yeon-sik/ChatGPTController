@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "name": "reversed window order maps by duration rather than primary or secondary position",
+  "input": {
+    "defaultQuota": {
+      "windows": [
+        { "usedPercent": 14.0, "remainingPercent": 86.0, "windowDurationMins": 10080, "resetsAtUnixSeconds": 1900604800 },
+        { "usedPercent": 6.0, "remainingPercent": 94.0, "windowDurationMins": 300, "resetsAtUnixSeconds": 1900003600 }
+      ]
+    }
+  },
+  "expected": {
+    "fiveHour": { "usedPercent": 6.0, "remainingPercent": 94.0, "resetsAtUnixSeconds": 1900003600, "observedResetsAtUnixSeconds": 1900003600, "timingState": "Exact" },
+    "weekly": { "usedPercent": 14.0, "remainingPercent": 86.0, "resetsAtUnixSeconds": 1900604800, "observedResetsAtUnixSeconds": 1900604800, "timingState": "Exact" },
+    "resetCredits": null
+  }
+}
