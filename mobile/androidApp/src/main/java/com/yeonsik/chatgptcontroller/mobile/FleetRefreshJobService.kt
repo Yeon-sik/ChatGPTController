@@ -24,9 +24,10 @@ class FleetRefreshJobService : JobService() {
         scope.launch {
             var retry = false
             try {
-                MobileFleetCoordinator(
+                val snapshot = MobileFleetCoordinator(
                     credentialStore = platformCredentialStore(applicationContext),
                 ).restoreAndQuery()
+                FleetQuotaResetAlertDispatcher(applicationContext).observe(snapshot)
             } catch (_: Exception) {
                 retry = true
             } finally {

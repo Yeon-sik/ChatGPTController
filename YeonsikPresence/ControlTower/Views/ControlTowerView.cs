@@ -410,7 +410,7 @@ public sealed class ControlTowerView : UserControl
 			text = "정보 없음";
 		}
 		label.Text = (string)text;
-		nearestCreditExpiryValueLabel.Text = (((object)snapshot.RateLimits == null) ? "정보 없음" : (((object)snapshot.RateLimits.ResetCredits == null || !_creditExpiryHasExactTime) ? "정확한 만료 시각 미제공" : FormatDateTime(_nearestCreditExpiryAt)));
+		nearestCreditExpiryValueLabel.Text = (((object)snapshot.RateLimits == null) ? "정보 없음" : (((object)snapshot.RateLimits.ResetCredits == null || !_creditExpiryHasExactTime) ? "정확한 만료 시각 미제공" : FormatCreditExpiryDateTime(_nearestCreditExpiryAt)));
 	}
 
 	private void RenderUsage(ControlTowerSnapshot snapshot)
@@ -479,7 +479,7 @@ public sealed class ControlTowerView : UserControl
 		}
 		else if (_creditExpiryHasExactTime)
 		{
-			usageNearestExpiryValueLabel.Text = FormatDateTime(_nearestCreditExpiryAt);
+			usageNearestExpiryValueLabel.Text = FormatCreditExpiryDateTime(_nearestCreditExpiryAt);
 			usageCreditNoteLabel.Text = FormatResetCreditDetailsNote(resetCreditDetailsStatus);
 		}
 		else
@@ -571,7 +571,7 @@ public sealed class ControlTowerView : UserControl
 		}
 		else
 		{
-			string creditExpiryText = FormatDateTimeWithCountdown(_nearestCreditExpiryAt);
+			string creditExpiryText = FormatCreditExpiryDateTimeWithCountdown(_nearestCreditExpiryAt);
 			nearestCreditExpiryValueLabel.Text = creditExpiryText;
 			usageNearestExpiryValueLabel.Text = creditExpiryText;
 		}
@@ -1057,6 +1057,22 @@ public sealed class ControlTowerView : UserControl
 	private static string FormatDateTime(DateTimeOffset? value)
 	{
 		return value?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "정보 없음";
+	}
+
+	private static string FormatCreditExpiryDateTime(DateTimeOffset? value)
+	{
+		return value?.ToLocalTime().ToString("MM/dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "정보 없음";
+	}
+
+	private static string FormatCreditExpiryDateTimeWithCountdown(DateTimeOffset? value)
+	{
+		if (value.HasValue)
+		{
+			DateTimeOffset dateTime = value.GetValueOrDefault();
+			string countdown = FormatCountdown(dateTime, "정보 없음", "이미 만료됨");
+			return FormatCreditExpiryDateTime(dateTime) + " (" + countdown + ")";
+		}
+		return "정보 없음";
 	}
 
 	private static string FormatDateTimeWithCountdown(DateTimeOffset? value)
