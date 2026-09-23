@@ -144,10 +144,9 @@ internal object FleetQuotaResetAlertEvaluator {
             return FleetQuotaResetAlertDecision()
         }
 
-        val isFullyReset = fiveHour.usedPercent == 0.0 && fiveHour.remainingPercent == 100.0
         val isNewCycle = previouslyObservedFiveHourResetAtUnixSeconds != null &&
             previouslyObservedFiveHourResetAtUnixSeconds != nextResetAt
-        val alert = if (isNewCycle && isFullyReset) {
+        val alert = if (isNewCycle) {
             FleetQuotaResetAlert(
                 profileId = account.profileId,
                 displayName = account.displayName,

@@ -25,9 +25,9 @@ class FleetQuotaResetAlertEvaluatorTest {
     }
 
     @Test
-    fun aNewFullyResetCyclePostsOneAlertWithWeeklyDetails() {
+    fun aNewCyclePostsOneAlertEvenIfSomeQuotaWasUsed() {
         val decision = FleetQuotaResetAlertEvaluator.evaluate(
-            account(fiveHourResetAt = 38_000L, fiveHourUsedPercent = 0.0),
+            account(fiveHourResetAt = 38_000L, fiveHourUsedPercent = 12.0),
             previouslyObservedFiveHourResetAtUnixSeconds = 20_000L,
             nowUnixSeconds = 20_000L,
         )
