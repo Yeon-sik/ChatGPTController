@@ -55,6 +55,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LauncherIconManager.applySystemTheme(this)
         viewModel = FleetViewModel.create(applicationContext)
         FleetRefreshJobService.schedule(applicationContext)
         setContentView(buildContent())
