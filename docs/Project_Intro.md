@@ -17,7 +17,13 @@ Windows .NET 도구는 Codex 작업·계정 Fleet를 조회하고 Discord Presen
 - Windows/mobile은 Fleet 표시 계약을 공유하지만 credential persistence와 transport는 독립이다.
 - portfolio 표시명은 GPT CONTROLLER로 사용해도 GitHub canonical repository 명은 `ChatGPTController`다.
 
-## 2. 핵심 기능과 경계
+## 2. 문제와 해결
+
+**문제**: 여러 Codex 계정·작업의 상태와 quota를 수동 확인하면 전환 비용이 커진다. 저장된 작업을 실행 중으로 추정하거나 Desktop 인증 파일을 모바일로 복사하면 상태·보안 경계가 깨진다.
+
+**해결**: Windows는 App Server·지원 Cloud CLI와 profile별 bounded 조회를 사용하고, 모바일은 독립 OAuth·secure credential store를 사용한다. 두 클라이언트는 credential을 공유하지 않고 Fleet 표시 계약만 맞춘다.
+
+## 3. 핵심 기능과 결과
 
 | 영역 | 현재 source에서 확인한 범위 |
 | --- | --- |
@@ -27,7 +33,7 @@ Windows .NET 도구는 Codex 작업·계정 Fleet를 조회하고 Discord Presen
 | 모바일 Fleet | KMP 모델, device-code login·refresh·재인증·제거, Android Keystore와 iOS Keychain adapter. |
 | 모바일 동작 | 공개 verification URL 공유, 로컬 countdown, OS background refresh best-effort 요청. |
 
-## 3. 불변식
+## 4. 불변식
 
 - 누락 quota·usage·reset 시각을 0으로 만들지 않고 unknown으로 보존한다.
 - 직접 runtime event가 없는 저장 상태를 Live로 가장하지 않는다.
@@ -35,7 +41,7 @@ Windows .NET 도구는 Codex 작업·계정 Fleet를 조회하고 Discord Presen
 - profile 제거는 owned home/process cleanup 경계를 확인하고 unrelated data를 삭제하지 않는다.
 - 인증 code·token·profile/account identifier를 공유 링크나 문서에 넣지 않는다.
 
-## 4. 검증 현황
+## 5. 검증 현황
 
 | 항목 | 상태 | 근거와 한계 |
 | --- | --- | --- |
@@ -44,13 +50,13 @@ Windows .NET 도구는 Codex 작업·계정 Fleet를 조회하고 Discord Presen
 | .NET CI | 실패 기록 | [.NET Account Fleet](https://github.com/Yeon-sik/ChatGPTController/actions/runs/37117866844): app/test Release build 후 Fleet 카드 click test 실패. 전체 성공으로 주장하지 않는다. |
 | 실계정·설치·표시 | 미검증 | 실제 OAuth·quota·Discord 표시, Android/iOS 설치·background 동작은 이번 갱신에서 재실행하지 않았다. |
 
-## 5. 현재 한계와 다음 단계
+## 6. 현재 한계와 다음 단계
 
 - .NET Fleet 카드 실패를 재현·해결하기 전 전체 .NET 품질 gate 성공을 주장할 수 없다.
 - Android build 기록을 iOS runtime 완료로 확대하지 않는다.
 - 다음 우선 검증은 실제 계정으로 Windows/mobile Fleet 조회와 Discord projection을 서로 독립된 credential 경계에서 확인하는 것이다.
 
-## 6. 관련 문서
+## 7. 관련 문서
 
 - [프로젝트 상세](./Project_Detail.md)
 - [README](../README.md)
