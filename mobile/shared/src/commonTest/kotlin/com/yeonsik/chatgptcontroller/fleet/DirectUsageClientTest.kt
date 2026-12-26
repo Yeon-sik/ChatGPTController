@@ -9,6 +9,22 @@ import kotlin.test.assertTrue
 
 class DirectUsageClientTest {
     @Test
+    fun planComesFromTheCurrentUsageResponseOnly() = runTest {
+        val usage = """{"plan_type":"plus","rate_limit":{"primary_window":{"limit_window_seconds":18000}}}"""
+        val engine = FakeHttpEngine(
+            DirectHttpResponse(200, usage), DirectHttpResponse(200, "{}"),
+            DirectHttpResponse(200, "{}"), DirectHttpResponse(200, "{}"),
+        )
+        val client = DirectUsageClient(engine)
+        val first = assertIs<DirectQueryResult.Success>(client.query(fixtureCredential())).snapshot
+        assertEquals("plus", first.planType)
+        val second = assertIs<DirectQueryResult.Success>(client.query(fixtureCredential(), first)).snapshot
+        assertNull(second.planType)
+        val saved = """{"accounts":[{"profileId":"a","displayName":"A","latestSnapshot":{"fiveHour":null,"weekly":null,"resetCredits":null}}]}"""
+        assertNull(CredentialStoreCodec.decode(saved).accounts.single().latestSnapshot?.planType)
+    }
+
+    @Test
     fun optionalCreditFailureRetainsOnlyTheConfirmedUsage() = runTest {
         val usage = DirectHttpResponse(
             200,

@@ -5,6 +5,7 @@ import Security
 // Only the projected values below cross into the extension. No account or credential types.
 struct WidgetAccount: Codable {
     let label: String
+    var number: Int? = nil
     let fiveHour: Double?
     let weekly: Double?
     let resetAt: Date?
@@ -34,6 +35,7 @@ struct WidgetAccount: Codable {
             UUID(uuidString: title) != nil || title.rangeOfCharacter(from: .controlCharacters) != nil
         return WidgetAccount(
             label: privateLabel ? "" : String(title.prefix(32)),
+            number: number,
             fiveHour: percent(fiveHour), weekly: percent(weekly),
             resetAt: resetAt, weeklyResetAt: weeklyResetAt,
             credits: credits.flatMap { $0 >= 0 ? $0 : nil }, creditExpiry: creditExpiry,
@@ -73,6 +75,7 @@ struct WidgetSnapshot: Codable {
                     let number = account.label.range(of: #"^계정 [1-9][0-9]*$"#, options: .regularExpression)
                     return WidgetAccount(
                         label: number != nil ? account.label : "계정 \(index + 1)",
+                        number: account.number,
                         fiveHour: account.fiveHour, weekly: account.weekly,
                         resetAt: account.resetAt, weeklyResetAt: account.weeklyResetAt,
                         credits: account.credits, creditExpiry: account.creditExpiry,
