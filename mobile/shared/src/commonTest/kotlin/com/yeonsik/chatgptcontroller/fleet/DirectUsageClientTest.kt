@@ -9,6 +9,33 @@ import kotlin.test.assertTrue
 
 class DirectUsageClientTest {
     @Test
+    fun optionalCreditFailureRetainsOnlyTheConfirmedUsage() = runTest {
+        val usage = DirectHttpResponse(
+            200,
+            usageJson(primary = """{"used_percent":12,"limit_window_seconds":18000}"""),
+        )
+        for (error in listOf(DirectHttpResponse(503, ""), DirectHttpResponse(200, "{"))) {
+            val strict = DirectUsageClient(FakeHttpEngine(usage, error)).query(fixtureCredential())
+            assertEquals(DirectQueryEndpoint.ResetCredits, assertIs<DirectQueryResult.Failure>(strict).failure.endpoint)
+            val engine = FakeHttpEngine(usage, error)
+            val result = DirectUsageClient(engine, allowUsageWithoutCreditDetails = true).query(fixtureCredential())
+            val snapshot = assertIs<DirectQueryResult.Success>(result).snapshot
+            assertEquals(88.0, snapshot.fiveHour?.remainingPercent)
+            assertNull(snapshot.weekly)
+            assertNull(snapshot.resetCredits)
+            assertEquals(2, engine.requests.size)
+        }
+    }
+
+    @Test
+    fun optionalCreditDetailsNeverMaskAnUnauthorizedUsageRequest() = runTest {
+        val engine = FakeHttpEngine(DirectHttpResponse(401, ""))
+        val result = DirectUsageClient(engine, allowUsageWithoutCreditDetails = true).query(fixtureCredential())
+        assertEquals(DirectQueryEndpoint.Usage, assertIs<DirectQueryResult.Failure>(result).failure.endpoint)
+        assertEquals(1, engine.requests.size)
+    }
+
+    @Test
     fun credentialMissingDoesNotMakeAnHttpRequest() = runTest {
         val engine = FakeHttpEngine()
 
