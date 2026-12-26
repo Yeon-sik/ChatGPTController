@@ -7,6 +7,14 @@ dist-fixed*/
 *.user
 *.suo
 *.log
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.pfx
+*.secret
+controller.env
+*.dpapi
 
 # Kotlin Multiplatform mobile PoC build output.
 mobile/.gradle/
