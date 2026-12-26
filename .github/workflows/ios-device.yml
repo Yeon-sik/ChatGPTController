@@ -8,9 +8,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -20,8 +24,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: ~/.konan
           key: ios-konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mobile/build.gradle.kts', 'mobile/shared/build.gradle.kts') }}
@@ -32,4 +35,4 @@ jobs:
           name: GPTController-iphoneos
           path: mobile/build/ios-device/GPTController*.ipa*
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 1
