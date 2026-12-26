@@ -1,11 +1,11 @@
 # GPT Controller · iPhone 계정 한도와 위젯
 
-**소스 구현 후 설치 대기 중이다.** 이 변경에서 빌드, 시뮬레이터 실행, 서명, 기기 설치, 실제 계정 조회를 진행하지 않았다. 설치용 IPA는 없다.
+실기기 빌드는 `Package GPT Controller for iPhone` 워크플로에서 만든다. macOS와 Xcode가 있는 환경에서는 `bash mobile/iosApp/package-device.sh`로 같은 무서명 IPA와 SHA-256을 만들 수 있다. 기기 서명과 계정 인증은 로컬에서 진행한다.
 
 ## iPhone 단독 조회가 기본이다
 
 1. 처음에는 **iPhone 단독**이 선택된다. 인터넷 연결과 계정 승인이 필요하다. 노트북 주소, 조회 키, Windows 프로그램은 필요 없다.
-2. **ChatGPT 계정 추가**에서 구분용 별명을 입력한다. **기기 코드 받기**를 눌러 일회용 코드를 확인한다. 앱에서 연 OpenAI 인증 페이지에서 계정이 맞는지 확인한 뒤 직접 입력하고 승인한다. 타인이 전달한 코드를 입력하거나 이 코드를 공유하지 않는다.
+2. **ChatGPT 계정 추가**에서 구분용 별명을 입력하고 **기기 코드 받기**를 누른다. **이 iPhone에서 로그인** 또는 **PC에서 열 링크 공유**를 선택한다. PC에서 직접 [기기 인증 페이지](https://auth.openai.com/codex/device)를 열어도 된다. 본인 브라우저에서 계정을 확인하고 iPhone에 표시된 코드를 직접 입력한다. 공유 링크에는 주소만 포함된다. 타인이 전달한 코드를 입력하거나 이 코드를 공유하지 않는다.
 3. 앱에서 **승인 완료 · 사용량 조회**를 누른다. 승인 전에 확인을 시작했다면 **확인 중단**으로 대기를 취소한다. 계정을 추가할 때마다 브라우저의 로그인 계정을 확인한다.
 4. 계정별 새로고침, 전체 새로고침, 당겨서 새로고침을 사용할 수 있다. 앱을 새로 시작하면 Keychain에서 등록된 계정을 복원하고 조회한다. 초 단위 카운트다운에는 네트워크를 사용하지 않는다.
 5. **계정 관리**에서 표시 이름 변경, 위젯 우선 계정 지정, 다시 로그인, 로그아웃, 기기에서 제거를 선택한다. 로그아웃하면 기기 세션이 지워지고 카드와 위젯에서 한도 값이 숨겨진다. 이름과 이전 기록까지 지울 때는 **이 기기에서 제거**를 사용한다.
@@ -31,8 +31,9 @@
 - 잠금 화면의 한 줄·직사각형은 5시간과 주간 잔여량을, 원형은 5시간 잔여량을 표시한다. 잠금 화면에는 이름을 표시하지 않는다. 시스템의 민감한 정보 표시 설정에 따라 수치가 가려질 수 있다.
 - 앱에서 조회하거나 계정을 바꾸면 위젯에 갱신을 요청한다. **위젯 백그라운드 갱신**은 기본 해제다. 켜면 다음 초기화 30초 뒤 또는 30분 뒤 중 더 이른 시각에 갱신을 요청한다. 회복 알림만 켰을 때의 기본 간격은 6시간이다. [백그라운드 작업](https://developer.apple.com/documentation/backgroundtasks/bgtaskrequest/earliestbegindate)과 [위젯 표시 갱신](https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date) 시점은 iOS가 결정한다.
 - 앱 전용 Keychain에 계정 세션을 보관한다. 기기 인증 코드는 메모리에만 유지한다. 앱 전용 UserDefaults에는 설정과 알림 비교값을 저장한다. 위젯은 공유 컨테이너의 표시용 JSON만 읽는다. 프로필 ID, 원문 응답, 로그인 코드, 인증 정보, 노트북 주소는 위젯에 전달하지 않는다. 재부팅 후에는 첫 잠금 해제가 필요하다.
+- 재서명 과정에서 App Group이 빠지면 계정 이름을 제외한 최대 네 계정의 표시값을 기기 전용 Keychain 항목에 저장한다. [Keychain 접근 그룹](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps)이 일치해야 위젯도 읽을 수 있다. 같은 키체인 그룹으로 서명된 다른 앱도 이 요약을 읽을 수 있다. 권한이 일치하지 않아 UNKNOWN이 계속되면 공통 App Group을 지정해 앱과 위젯을 다시 서명한다.
 
-## 추후 설치 준비
+## 설치 준비
 
 - macOS에서 `GPTController.xcodeproj`와 공유 스킴 `GPTController`를 사용한다. iOS 16 이상, Swift 5 언어 모드다. [기기 서명과 실행 안내](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)를 참고한다. 서명 팀과 App Store 배포용 아이콘은 미설정이다.
 - 앱과 `FleetWidget`에 동일한 서명 팀과 허용된 [App Group](https://developer.apple.com/documentation/xcode/configuring-app-groups)을 지정한다. 기본값은 `group.com.yeonsik.chatgptcontroller.mobile`이다. 변경 시 두 entitlements 파일과 `WidgetSnapshot.swift`의 이름을 모두 맞춘다. 위젯의 번들 ID는 앱의 번들 ID로 시작해야 한다.

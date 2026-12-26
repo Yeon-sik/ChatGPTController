@@ -78,6 +78,16 @@ private struct SavedFleet: Codable {
 
 // A single Keychain item keeps the credential, aliases and cached observations scoped to the same host.
 private enum DeviceVault {
+    // The local signer appends its team ID to the bundle. This matches the
+    // installed application-identifier and isolates sessions from the widget.
+    static let privateGroup: String? = {
+        let prefix = "com.yeonsik.chatgptcontroller.mobile."
+        guard let bundle = Bundle.main.bundleIdentifier, bundle.hasPrefix(prefix) else { return nil }
+        let team = String(bundle.dropFirst(prefix.count))
+        guard team.range(of: "^[A-Z0-9]{10}$", options: .regularExpression) != nil else { return nil }
+        return team + "." + bundle
+    }()
+
     static var selector: [String:Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "com.yeonsik.chatgptcontroller.mobile.fleet-reader.v1",
@@ -97,10 +107,11 @@ private enum DeviceVault {
     }
 
     static func write(_ value: SavedFleet) throws {
-        let fields: [String:Any] = [
+        var fields: [String:Any] = [
             kSecValueData as String: try JSONEncoder().encode(value),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
+        if let privateGroup { fields[kSecAttrAccessGroup as String] = privateGroup }
         var status = SecItemUpdate(selector as CFDictionary, fields as CFDictionary)
         if status == errSecItemNotFound {
             status = SecItemAdd(selector.merging(fields) { _, new in new } as CFDictionary, nil)
@@ -122,7 +133,7 @@ enum FleetSource: String {
 
 @MainActor
 final class FleetConnection: ObservableObject {
-    private let direct = DirectFleet()
+    private let direct = DirectFleet(privateGroup: DeviceVault.privateGroup)
     @Published private var saved: SavedFleet?
     @Published private var phone: FleetSnapshot?
     @Published private(set) var source: FleetSource
@@ -396,7 +407,7 @@ final class FleetConnection: ObservableObject {
         var projection: [WidgetAccount] = []
         for (index, account) in accounts.enumerated() where !account.needsLogin {
             let item = WidgetAccount(
-                label: widgetNames ? title(account) : "계정 \(index + 1)",
+                label: widgetNames && WidgetSnapshot.hasSharedContainer ? title(account) : "계정 \(index + 1)",
                 fiveHour: account.fiveHour?.remaining, weekly: account.weekly?.remaining,
                 resetAt: account.fiveHour?.exactReset, weeklyResetAt: account.weekly?.exactReset,
                 credits: account.credits?.available, creditExpiry: account.credits?.upcoming(at: Date()).first,
