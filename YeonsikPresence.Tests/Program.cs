@@ -3558,9 +3558,8 @@ var fleetDetailContract = await StaTest.RunAsync(() =>
     host.Controls.Add(view);
     var loginRequested = false;
     view.LoginRequested += (_, _) => loginRequested = true;
-    var firstExpiry = DateTimeOffset.Parse(
-        "2026-10-01T00:00:00Z",
-        System.Globalization.CultureInfo.InvariantCulture);
+    // The detail view renders a live countdown, so the fixture must still be in the future.
+    var firstExpiry = DateTimeOffset.UtcNow.AddDays(1);
     var secondExpiry = firstExpiry.AddDays(3);
     view.Render(new AccountFleetSnapshot
     {
