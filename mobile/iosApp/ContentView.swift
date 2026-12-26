@@ -27,7 +27,7 @@ struct ContentView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     if fleet.widgetProblem {
-                        Text("위젯 저장 실패 · 앱과 위젯의 App Group 설정을 확인하세요.")
+                        Text("위젯용 기록을 저장하지 못했습니다. 잠금 해제 후 다시 조회하세요.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 } footer: {
@@ -155,16 +155,23 @@ private struct DeviceApprovalView: View {
             Form {
                 if let approval = fleet.pending {
                     Section {
-                        Text("아래 일회용 코드를 확인한 뒤, iPhone 브라우저에서 로그인할 계정을 확인하고 직접 입력하세요.")
+                        Text("iPhone 또는 PC에서 로그인할 계정을 확인하고 아래 일회용 코드를 직접 입력하세요.")
                         if phase == .active {
                             Text(approval.code)
                                 .font(.title2.monospaced().weight(.semibold))
                                 .frame(maxWidth: .infinity)
                                 .privacySensitive()
                         }
-                        Link("OpenAI 인증 페이지 열기", destination: approval.url)
+                        Link(destination: approval.url) {
+                            Label("이 iPhone에서 로그인", systemImage: "iphone")
+                        }
+                        ShareLink(item: approval.url) {
+                            Label("PC에서 열 링크 공유", systemImage: "square.and.arrow.up")
+                        }
+                        Text(verbatim: approval.url.absoluteString)
+                            .font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
                     } footer: {
-                        Text("직접 요청한 로그인만 승인하세요. 일회용 코드는 누구와도 공유하지 마세요.")
+                        Text("공유되는 항목은 OpenAI 인증 주소뿐입니다. 일회용 코드는 누구에게도 보내지 마세요.")
                     }
                     Section {
                         if fleet.busy {
@@ -210,9 +217,14 @@ private struct ConnectionSettings: View {
                             }
                         }.privacySensitive()
                     }
-                    Toggle("홈 화면에 계정 이름 표시", isOn: Binding(
-                        get: { fleet.widgetNames }, set: { fleet.setWidgetNames($0) }
-                    ))
+                    if WidgetSnapshot.hasSharedContainer {
+                        Toggle("홈 화면에 계정 이름 표시", isOn: Binding(
+                            get: { fleet.widgetNames }, set: { fleet.setWidgetNames($0) }
+                        ))
+                    } else {
+                        Text("이 서명에서는 위젯에 이름 대신 계정 번호를 사용합니다. 앱과 위젯의 Keychain 공유 권한이 일치해야 합니다.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     Toggle("위젯 백그라운드 갱신", isOn: Binding(
                         get: { fleet.widgetRefresh }, set: { fleet.setWidgetRefresh($0) }
                     ))

@@ -11,9 +11,9 @@ import kotlinx.coroutines.job
  * Scope cancellation to the active read or approval. Profile mutations such
  * as rename and removal do not register their jobs here.
  */
-public class IosFleetSession {
+public class IosFleetSession(privateGroup: String? = null) {
     public val coordinator: MobileFleetCoordinator = MobileFleetCoordinator(
-        credentialStore = platformFleetSecureStateStore(),
+        credentialStore = IosKeychainCredentialStore(privateGroup),
         directUsageClientFactory = { DirectUsageClient(allowUsageWithoutCreditDetails = true) },
     )
     private val active = MutableStateFlow<Job?>(null)

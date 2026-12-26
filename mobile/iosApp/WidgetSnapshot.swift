@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 // The app orders the favorite first and supplies an anonymous label unless names are enabled.
 // Only the projected values below cross into the extension. No account or credential types.
@@ -46,11 +47,12 @@ struct WidgetSnapshot: Codable {
     let updatedAt: Date
     let source: String
 
-    private static var file: URL? {
+    private static let file: URL? =
         FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: "group.com.yeonsik.chatgptcontroller.mobile"
         )?.appendingPathComponent("fleet-widget-v1.json", isDirectory: false)
-    }
+
+    static var hasSharedContainer: Bool { file != nil }
 
     private var projection: WidgetSnapshot? {
         guard source == "iPhone" || source == "노트북" else { return nil }
@@ -59,11 +61,27 @@ struct WidgetSnapshot: Codable {
 
     @discardableResult
     func save() -> Bool {
-        guard var url = Self.file, let safe = projection else {
+        guard let safe = projection else {
             Self.clear()
             return false
         }
         do {
+            guard var url = Self.file else {
+                // A re-signed build can lack App Groups. Use only a small anonymous
+                // summary in the default group if iOS grants both targets access.
+                let visible = safe.accounts.prefix(4).enumerated().map { index, account in
+                    let number = account.label.range(of: #"^계정 [1-9][0-9]*$"#, options: .regularExpression)
+                    return WidgetAccount(
+                        label: number != nil ? account.label : "계정 \(index + 1)",
+                        fiveHour: account.fiveHour, weekly: account.weekly,
+                        resetAt: account.resetAt, weeklyResetAt: account.weeklyResetAt,
+                        credits: account.credits, creditExpiry: account.creditExpiry,
+                        observedAt: account.observedAt, stale: account.stale
+                    )
+                }
+                let anonymous = WidgetSnapshot(accounts: visible, updatedAt: updatedAt, source: source)
+                return WidgetKeychain.save(try JSONEncoder().encode(anonymous))
+            }
             let data = try JSONEncoder().encode(safe)
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             var values = URLResourceValues()
@@ -78,13 +96,53 @@ struct WidgetSnapshot: Codable {
     }
 
     static func read() -> WidgetSnapshot? {
-        guard let url = file, let data = try? Data(contentsOf: url),
+        let bytes: Data?
+        if let file { bytes = try? Data(contentsOf: file) }
+        else { bytes = WidgetKeychain.read() }
+        guard let data = bytes,
               let snapshot = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
         return snapshot.projection
     }
 
     static func clear() {
-        guard let url = file else { return }
-        try? FileManager.default.removeItem(at: url)
+        if let url = file { try? FileManager.default.removeItem(at: url) }
+        else { WidgetKeychain.clear() }
+    }
+}
+
+/// Only the anonymous widget projection uses this exact service and account.
+/// No session identifier, auth code, relay address, or provider response is stored here.
+private enum WidgetKeychain {
+    static var selector: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "com.yeonsik.chatgptcontroller.mobile.widget.v1",
+         kSecAttrAccount as String: "quota-summary",
+         kSecAttrSynchronizable as String: false]
+    }
+
+    static func save(_ data: Data) -> Bool {
+        let fields: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        var result = SecItemUpdate(selector as CFDictionary, fields as CFDictionary)
+        if result == errSecItemNotFound {
+            result = SecItemAdd(selector.merging(fields) { _, new in new } as CFDictionary, nil)
+        }
+        if result != errSecSuccess { clear() }
+        return result == errSecSuccess
+    }
+
+    static func read() -> Data? {
+        var query = selector
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &value) == errSecSuccess else { return nil }
+        return value as? Data
+    }
+
+    static func clear() {
+        SecItemDelete(selector as CFDictionary)
     }
 }

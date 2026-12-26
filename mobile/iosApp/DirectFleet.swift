@@ -31,7 +31,10 @@ final class DirectFleet {
         }
     }
 
-    private let session = IosFleetSession()
+    private let session: IosFleetSession
+    init(privateGroup: String?) {
+        session = IosFleetSession(privateGroup: privateGroup)
+    }
     private var coordinator: MobileFleetCoordinator { session.coordinator }
 
     func cancelActive() { session.cancelActive() }
