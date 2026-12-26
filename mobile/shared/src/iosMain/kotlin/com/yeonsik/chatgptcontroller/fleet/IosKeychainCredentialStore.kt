@@ -31,6 +31,8 @@ import platform.Security.SecItemUpdate
 import platform.Security.errSecDuplicateItem
 import platform.Security.errSecItemNotFound
 import platform.Security.errSecSuccess
+import platform.Security.kSecAttrAccessible
+import platform.Security.kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
 import platform.Security.kSecAttrAccount
 import platform.Security.kSecAttrService
 import platform.Security.kSecClass
@@ -89,8 +91,12 @@ private class IosKeychainCredentialStore : CredentialStore {
                         if (updateStatus == errSecItemNotFound) {
                             val addQuery = baseQuery(includeData = false, data = payload)
                             try {
-                                val addStatus = SecItemAdd(addQuery, null)
-                                if (addStatus != errSecSuccess && addStatus != errSecDuplicateItem) {
+                                // A competing insert does not mean our rotated credentials were saved.
+                                val status = when (val added = SecItemAdd(addQuery, null)) {
+                                    errSecDuplicateItem -> SecItemUpdate(query, attributes)
+                                    else -> added
+                                }
+                                if (status != errSecSuccess) {
                                     throw CredentialStoreException()
                                 }
                             } finally {
@@ -157,6 +163,7 @@ private class IosKeychainCredentialStore : CredentialStore {
             }
             data?.let {
                 CFDictionaryAddValue(query, kSecValueData, it)
+                CFDictionaryAddValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
             }
             return query
         } finally {
@@ -173,6 +180,7 @@ private class IosKeychainCredentialStore : CredentialStore {
             kCFTypeDictionaryValueCallBacks.ptr,
         )!!
         CFDictionaryAddValue(attributes, kSecValueData, data)
+        CFDictionaryAddValue(attributes, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
         return attributes
     }
 
