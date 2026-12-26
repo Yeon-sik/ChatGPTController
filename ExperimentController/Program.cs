@@ -27,6 +27,7 @@ using var store = new Store(settings.Root, settings.Test);
 var controller = new Controller(store, new AgentHub(settings.Test));
 var archive = new ArchiveModule(store);
 var access = new Access(settings);
+var iosFleet = new IOSFleet(settings, store);
 var machine = new Machine();
 var discord = new DiscordBridge(store, controller, settings);
 builder.Services.AddSingleton(controller);
@@ -42,7 +43,7 @@ controller.Recover();
 app.Lifetime.ApplicationStopping.Register(() =>
 {
     try { controller.Stop(false); }
-    finally { archive.Stop(); }
+    finally { iosFleet.Cancel(); archive.Stop(); }
 });
 
 app.Use(async (ctx, next) =>
@@ -70,6 +71,9 @@ app.Use(access.Check);
 app.UseDefaultFiles();
 app.UseStaticFiles();
 var api = app.MapGroup("/api");
+api.MapGet("/ios/fleet", () => iosFleet.Snapshot());
+api.MapPost("/ios/fleet/refresh", (IOSFleet.RefreshInput input, CancellationToken token) =>
+    iosFleet.RefreshAsync(input, token, app.Lifetime.ApplicationStopping));
 api.MapGet("/state", () =>
 {
     var state = controller.Snapshot;
@@ -92,7 +96,7 @@ api.MapPost("/usage/{agent}/read", (string agent, CancellationToken token) => co
 api.MapPost("/stop", () =>
 {
     try { controller.Stop(); }
-    finally { archive.Stop(); }
+    finally { iosFleet.Cancel(); archive.Stop(); }
     return Results.Ok(new { stopped = true });
 });
 api.MapPost("/resume", () => controller.Resume());
