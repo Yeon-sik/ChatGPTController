@@ -1,0 +1,35 @@
+name: Package GPT Controller for iPhone
+
+on:
+  push:
+    branches: [feat/ios-device-package]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: ios-konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mobile/build.gradle.kts', 'mobile/shared/build.gradle.kts') }}
+      - name: Build and verify iOS device package
+        run: bash mobile/iosApp/package-device.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GPTController-iphoneos
+          path: mobile/build/ios-device/GPTController*.ipa*
+          if-no-files-found: error
+          retention-days: 3
