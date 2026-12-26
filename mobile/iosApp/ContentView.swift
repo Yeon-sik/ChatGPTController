@@ -229,7 +229,7 @@ private struct ConnectionSettings: View {
                         get: { fleet.widgetRefresh }, set: { fleet.setWidgetRefresh($0) }
                     ))
                 } header: { Text("위젯 · \(fleet.source.label)") } footer: {
-                    Text("홈 화면이나 잠금 화면에서 GPT Controller의 ‘계정 한도’를 추가하세요. 잠금 화면은 이름을 숨깁니다. 갱신 시각은 iOS가 결정합니다.")
+                    Text("홈 화면은 우선 계정부터 표시하고, 잠금 화면은 목록에서 첫 번째로 로그인된 계정의 한도와 초기화권만 표시합니다. 갱신 시각은 iOS가 결정합니다.")
                 }
                 .disabled(fleet.locked)
                 Section {

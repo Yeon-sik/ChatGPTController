@@ -13,7 +13,20 @@ private struct FleetProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (FleetEntry) -> Void) {
-        completion(FleetEntry(date: Date(), snapshot: context.isPreview ? nil : WidgetSnapshot.read()))
+        let now = Date()
+        let snapshot = context.isPreview ? preview(at: now) : WidgetSnapshot.read()
+        completion(FleetEntry(date: now, snapshot: snapshot))
+    }
+
+    private func preview(at now: Date) -> WidgetSnapshot {
+        let samples: [(Double, Double, Int)] = [(76, 48, 2), (35, 82, 1), (92, 65, 0), (58, 27, 3)]
+        let accounts = samples.enumerated().map { index, sample in
+            WidgetAccount(label: "계정 \(index + 1)", number: index + 1,
+                          fiveHour: sample.0, weekly: sample.1,
+                          resetAt: now.addingTimeInterval(7200), weeklyResetAt: now.addingTimeInterval(86400),
+                          credits: sample.2, creditExpiry: nil, observedAt: now, stale: false)
+        }
+        return WidgetSnapshot(accounts: accounts, updatedAt: now, source: "iPhone")
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<FleetEntry>) -> Void) {
@@ -24,11 +37,6 @@ private struct FleetProvider: TimelineProvider {
         if let snapshot = snapshot {
             for account in snapshot.accounts.prefix(4) {
                 if let end = account.historyAt, end > now { dates.insert(end) }
-            }
-            if let first = snapshot.accounts.first {
-                for reset in [first.resetAt, first.weeklyResetAt].compactMap({ $0 }) where reset > now {
-                    dates.insert(reset)
-                }
             }
         }
         let entries = dates.sorted().map { FleetEntry(date: $0, snapshot: snapshot) }
@@ -61,124 +69,88 @@ private extension WidgetAccount {
     }
 }
 
-private struct QuotaLine: View {
-    let title: String
-    let remaining: Double?
-    let current: Bool
+private struct LargeHome: View {
+    let accounts: [WidgetAccount]
+    let date: Date
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 3) {
-                Text(title).font(.caption)
-                Spacer(minLength: 1)
-                Text(percent(remaining)).font(.subheadline.weight(.semibold)).monospacedDigit()
-            }
-            if let remaining = remaining {
-                ProgressView(value: remaining, total: 100)
-                    .tint(current ? Color.teal : Color.secondary)
-                    .accessibilityHidden(true)
+        VStack(spacing: 8) {
+            ForEach(0..<((accounts.count + 1) / 2), id: \.self) { row in
+                HStack(spacing: 8) {
+                    ForEach(0..<2, id: \.self) { column in
+                        let index = row * 2 + column
+                        if index < accounts.count {
+                            QuotaCard(account: accounts[index], index: index, date: date)
+                        }
+                    }
+                }
             }
         }
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title) 잔여 \(percent(remaining))")
+        .privacySensitive()
     }
 }
 
-private struct HomeQuota: View {
-    let snapshot: WidgetSnapshot
+private struct QuotaCard: View {
     let account: WidgetAccount
+    let index: Int
     let date: Date
-    let family: WidgetFamily
+
+    // Android FleetWidgetCardMeter and fleet_widget_card_0...3.
+    private static let backgrounds: [Color] = [
+        Color(red: 1, green: 205/255, blue: 210/255),
+        Color(red: 1, green: 224/255, blue: 178/255),
+        Color(red: 1, green: 245/255, blue: 157/255),
+        Color(red: 200/255, green: 230/255, blue: 201/255)
+    ]
+    private let ink = Color(red: 28/255, green: 28/255, blue: 30/255)
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            if family == .systemLarge && snapshot.accounts.count == 1 {
-                VStack(alignment: .leading, spacing: 19) {
-                    heading
-                    meter("5시간 잔여", account.fiveHour, account.resetAt)
-                    meter("주간 잔여", account.weekly, account.weeklyResetAt)
-                    Divider()
-                    metadata
-                }
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Text(account.title(index)).font(.system(size: 14, weight: .bold))
+                Spacer(minLength: 0)
+                Text(account.status(at: date)).font(.system(size: 10))
             }
-            if family != .systemSmall {
-                detail.fixedSize(horizontal: false, vertical: true)
-            }
-            compact
+            Spacer(minLength: 0)
+            meter("5시간", account.fiveHour)
+            meter("주간", account.weekly)
+            Spacer(minLength: 0)
+            Text("초기화권 \(account.credits.map { "\($0)개" } ?? "—")")
+                .font(.system(size: 12, weight: .medium))
+            Text("5시간 초기화 \(resetText(account.resetAt, at: date))")
+                .font(.system(size: 10))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .lineLimit(1)
+        .minimumScaleFactor(0.72)
         .monospacedDigit()
-        .privacySensitive()
+        .foregroundStyle(ink)
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(Self.backgrounds[index], in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    private var heading: some View {
-        HStack(spacing: 5) {
-            Text(account.title(0)).font(.subheadline.weight(.semibold))
-            Spacer(minLength: 0)
-            Text(account.status(at: date))
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-                .layoutPriority(1)
-        }
-    }
-
-    private var compact: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            heading
-            QuotaLine(title: "5시간", remaining: account.fiveHour, current: account.current(at: date))
-            QuotaLine(title: "주간", remaining: account.weekly, current: account.current(at: date))
-            ViewThatFits(in: .horizontal) {
-                Text("5시간 초기화 \(resetText(account.resetAt, at: date))")
-                Text("초기화 \(resetText(account.resetAt, at: date))")
+    private func meter(_ title: String, _ value: Double?) -> some View {
+        VStack(spacing: 3) {
+            HStack(spacing: 4) {
+                Text(title)
+                Spacer(minLength: 0)
+                Text(percent(value)).fontWeight(.semibold)
             }
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-        }
-    }
-
-    private var detail: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            heading
-            HStack(spacing: 12) {
-                meter("5시간 잔여", account.fiveHour, account.resetAt)
-                Divider()
-                meter("주간 잔여", account.weekly, account.weeklyResetAt)
+            .font(.system(size: 12))
+            if let value {
+                GeometryReader { proxy in
+                    Capsule().fill(ink.opacity(0.2))
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(ink).frame(width: proxy.size.width * CGFloat(value / 100))
+                        }
+                }
+                .frame(height: 4)
+                .accessibilityHidden(true)
             }
-            metadata
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title) 잔여 \(percent(value))")
     }
-
-    private var metadata: some View {
-        HStack(spacing: 6) {
-            Text(snapshot.source)
-            if let observed = account.observedAt {
-                Text(observed, format: .dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
-            } else {
-                Text("조회 시각 미확인")
-            }
-            Spacer(minLength: 0)
-            Text("초기화권 \(account.credits.map { "\($0)개" } ?? "UNKNOWN")")
-        }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .minimumScaleFactor(0.85)
-    }
-
-    private func meter(_ title: String, _ value: Double?, _ reset: Date?) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            QuotaLine(title: title, remaining: value, current: account.current(at: date))
-            Text("초기화 \(resetText(reset, at: date))")
-                .font(.caption2)
-                .minimumScaleFactor(0.8)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
 }
 
 private struct AccountTable: View {
@@ -187,7 +159,6 @@ private struct AccountTable: View {
     let family: WidgetFamily
 
     private var small: Bool { family == .systemSmall }
-    private var large: Bool { family == .systemLarge }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -197,16 +168,10 @@ private struct AccountTable: View {
             ForEach(accounts.indices, id: \.self) { index in
                 let item = accounts[index]
                 Divider()
-                VStack(alignment: .leading, spacing: 4) {
-                    row(item.title(index), percent(item.fiveHour), percent(item.weekly),
-                        status: item.status(at: date))
-                        .font(.system(size: small ? 11 : 14, weight: .semibold))
-                        .foregroundColor(item.current(at: date) ? .primary : .secondary)
-                    if large {
-                        Text("5시간 초기화 \(resetText(item.resetAt, at: date)) · 초기화권 \(item.credits.map { "\($0)개" } ?? "UNKNOWN")")
-                            .font(.caption2).foregroundStyle(.secondary)
-                    }
-                }
+                row(item.title(index), percent(item.fiveHour), percent(item.weekly),
+                    status: item.status(at: date))
+                .font(.system(size: small ? 11 : 14, weight: .semibold))
+                .foregroundColor(item.current(at: date) ? .primary : .secondary)
                 .frame(maxHeight: .infinity)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(item.title(index)), 5시간 잔여 \(percent(item.fiveHour)), 주간 잔여 \(percent(item.weekly)), \(item.status(at: date))")
@@ -237,68 +202,43 @@ private struct AccountTable: View {
     }
 }
 
-private struct LockAccounts: View {
-    let accounts: [WidgetAccount]
-    let date: Date
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("5시간 잔여 · ◷ 이전 기록").font(.caption2)
-            Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 2) {
-                ForEach(0..<((accounts.count + 1) / 2), id: \.self) { row in
-                    GridRow {
-                        ForEach(0..<2, id: \.self) { column in
-                            let index = row * 2 + column
-                            if index < accounts.count {
-                                let item = accounts[index]
-                                let label = String(item.number ?? index + 1)
-                                Text("\(label) · \(percent(item.fiveHour))\(item.current(at: date) ? "" : " ◷")")
-                                    .font(.caption.weight(.semibold))
-                                    .accessibilityLabel("계정 \(label), 5시간 잔여 \(percent(item.fiveHour)), \(item.status(at: date))")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65).privacySensitive()
-    }
-}
-
 private struct LockQuota: View {
     let account: WidgetAccount
     let date: Date
     let family: WidgetFamily
 
-    // Never render a profile label on the Lock Screen, even if Home Screen names are enabled.
-    @ViewBuilder var body: some View {
-        switch family {
-        case .accessoryInline:
-            Text("\(account.status(at: date)) · 5h \(percent(account.fiveHour)) · 7d \(percent(account.weekly))")
-        case .accessoryCircular:
-            if let remaining = account.fiveHour {
-                Gauge(value: remaining, in: 0...100) {
-                    Text(account.current(at: date) ? "5h" : "5h 이전")
-                } currentValueLabel: {
-                    Text(percent(remaining)).minimumScaleFactor(0.65)
+    private var credits: String { account.credits.map { "\($0)" } ?? "—" }
+    private var marker: String { account.current(at: date) ? "" : "◷ " }
+    private var fiveHour: String { account.fiveHour.map { percent($0) } ?? "—" }
+    private var weekly: String { account.weekly.map { percent($0) } ?? "—" }
+
+    var body: some View {
+        Group {
+            switch family {
+            case .accessoryInline:
+                Text("\(marker)5h \(fiveHour) · 7d \(weekly) · 권 \(credits)")
+            case .accessoryCircular:
+                VStack(spacing: 1) {
+                    Text("\(marker)5h \(fiveHour)")
+                    Text("7d \(weekly)")
+                    Text("권 \(credits)")
                 }
-                .gaugeStyle(.accessoryCircular)
-                .accessibilityLabel("5시간 잔여 \(account.status(at: date))")
-                .accessibilityValue(percent(remaining))
-            } else {
-                Image(systemName: "questionmark.circle")
-                    .accessibilityLabel("5시간 잔여 UNKNOWN")
+                .font(.system(size: 10, weight: .semibold))
+            default:
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(marker)5시간 잔여 \(fiveHour)")
+                    Text("주간 잔여 \(weekly)")
+                    Text("초기화권 \(account.credits.map { "\($0)개" } ?? "—")")
+                }
+                .font(.caption.weight(.semibold))
             }
-        default:
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(account.status(at: date)) · 잔여 한도").font(.caption2)
-                Text("5h \(percent(account.fiveHour)) · 7d \(percent(account.weekly))")
-                    .font(.caption.weight(.semibold)).monospacedDigit()
-                Text("5시간 초기화 \(resetText(account.resetAt, at: date))").font(.caption2)
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
         }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .monospacedDigit()
+        .privacySensitive()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("5시간 잔여 \(fiveHour), 주간 잔여 \(weekly), 초기화권 \(credits), \(account.status(at: date))")
     }
 }
 
@@ -324,14 +264,14 @@ private struct FleetWidgetView: View {
         if let snapshot = entry.snapshot, let account = snapshot.accounts.first {
             let now = max(entry.date, Date())
             let visible = Array(snapshot.accounts.prefix(4))
-            if family == .accessoryRectangular && visible.count > 1 {
-                LockAccounts(accounts: visible, date: now)
-            } else if accessory {
-                LockQuota(account: account, date: now, family: family).privacySensitive()
-            } else if visible.count > 1 {
-                AccountTable(accounts: visible, date: now, family: family)
+            if accessory {
+                // The home screen can be pinned. The Lock Screen uses the original account order.
+                let first = visible.min { ($0.number ?? Int.max) < ($1.number ?? Int.max) } ?? account
+                LockQuota(account: first, date: now, family: family)
+            } else if family == .systemLarge {
+                LargeHome(accounts: visible, date: now)
             } else {
-                HomeQuota(snapshot: snapshot, account: account, date: now, family: family)
+                AccountTable(accounts: visible, date: now, family: family)
             }
         } else if family == .accessoryCircular {
             Image(systemName: "questionmark.circle").accessibilityLabel("한도 UNKNOWN")
@@ -353,7 +293,7 @@ struct FleetWidget: Widget {
             FleetWidgetView(entry: entry)
         }
         .configurationDisplayName("계정 한도")
-        .description("홈 화면에 최대 4개 계정의 5시간·주간 잔여 한도를 표시합니다.")
+        .description("홈 화면은 최대 4개 계정의 잔여 한도를, 잠금 화면은 첫 계정의 한도와 초기화권을 표시합니다.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge,
                             .accessoryInline, .accessoryRectangular, .accessoryCircular])
     }
