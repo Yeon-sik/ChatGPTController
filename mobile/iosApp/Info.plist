@@ -23,7 +23,7 @@
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>관리자가 지정한 실험 노트북에 연결해 계정별 사용량과 초기화 시각을 확인합니다.</string>
+    <string>노트북 연동을 선택하면 지정한 노트북에서 계정별 사용량과 초기화 시각을 가져옵니다.</string>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>

@@ -7,7 +7,7 @@ enum FleetAlerts {
     private static let storageKey = "fleet.fiveHourAlerts.v1"
     private static var generation = UUID()
 
-    // Keys are the server's anonymous profile aliases. Never persist FleetAccount or its name.
+    // Keys are local profile UUIDs or relay aliases. Never persist FleetAccount or its name.
     private struct State: Codable {
         var capturedAt: Date?
         var profiles: [String: Observation] = [:]
@@ -58,6 +58,12 @@ enum FleetAlerts {
         let identifiers = state?.profiles.values.compactMap { $0.notificationID } ?? []
         UserDefaults.standard.removeObject(forKey: storageKey)
         remove(identifiers)
+    }
+
+    static func resetBaseline() {
+        guard enabled else { return }
+        clear()
+        _ = save(State())
     }
 
     static func observe(_ snapshot: FleetSnapshot) async {

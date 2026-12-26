@@ -17,7 +17,11 @@ struct GPTControllerApp: App {
             ContentView()
                 .environmentObject(fleet)
                 .tint(.teal)
+                .task {
+                    if phase == .active { await fleet.restoreIfNeeded() }
+                }
                 .onChange(of: phase) { next in
+                    if next == .active { Task { await fleet.restoreIfNeeded() } }
                     if next == .background { BackgroundRefreshScheduler.schedule(fleet) }
                 }
         }

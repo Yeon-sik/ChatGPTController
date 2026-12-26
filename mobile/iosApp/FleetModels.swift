@@ -36,6 +36,14 @@ struct FleetAccount: Codable, Identifiable {
     let fiveHour: FleetWindow?
     let weekly: FleetWindow?
     let credits: FleetCredits?
+    var localState: String? = nil
+
+    // A relay response cannot set the local sign-in state.
+    private enum CodingKeys: String, CodingKey {
+        case id, name, plan, status, stale, lastSuccessAt, fiveHour, weekly, credits
+    }
+
+    var needsLogin: Bool { localState == "LoginRequired" || localState == "AuthenticationRequired" }
 
     var valid: Bool {
         (fiveHour?.valid ?? true) && (weekly?.valid ?? true) && (credits?.available ?? 0) >= 0
