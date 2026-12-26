@@ -23,6 +23,11 @@ public sealed record CodexCliCommand(
             StandardErrorEncoding = System.Text.Encoding.UTF8
         };
 
+        // The controller can hold credentials for other providers. Never pass them to Codex.
+        foreach (var name in startInfo.Environment.Keys.Where(k =>
+                     k.StartsWith("EXP_", StringComparison.OrdinalIgnoreCase)).ToArray())
+            startInfo.Environment.Remove(name);
+
         foreach (var argument in PrefixArguments)
             startInfo.ArgumentList.Add(argument);
         foreach (var argument in arguments)

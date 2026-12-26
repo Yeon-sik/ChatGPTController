@@ -63,7 +63,11 @@ public partial class MainForm : Form
             elapsedValueLabel.Text = _presence.Status == PresenceStatus.PresenceActive
                 ? (DateTime.UtcNow - _presence.StartedAt).ToString(@"hh\:mm\:ss")
                 : "—";
-        retryTimer.Tick += (_, _) => _presence.Retry();
+        retryTimer.Tick += (_, _) =>
+        {
+            UpdateDiscordPresenceContent(_controlTower.Current);
+            _presence.Retry();
+        };
         notifyIcon.DoubleClick += (_, _) => ShowWindow();
 
         _minimalModeForm.RestoreRequested += (_, _) => ShowWindow();
@@ -141,7 +145,7 @@ public partial class MainForm : Form
             return;
         }
 
-        var content = DiscordPresenceContentFormatter.Format(_controlTower.Current);
+        var content = CurrentContent(_controlTower.Current);
         applicationIdValueLabel.Text = MaskId(_settings.DiscordApplicationId);
         detailsValueLabel.Text = content.Details;
         stateValueLabel.Text = content.State;
@@ -156,7 +160,7 @@ public partial class MainForm : Form
             return;
         }
 
-        var content = DiscordPresenceContentFormatter.Format(_controlTower.Current);
+        var content = CurrentContent(_controlTower.Current);
         var runtimeSettings = _settings.Clone();
         runtimeSettings.Details = content.Details;
         runtimeSettings.State = content.State;
@@ -325,6 +329,9 @@ public partial class MainForm : Form
         UpdateDiscordPresenceContent(snapshot);
     }
 
+    private static DiscordPresenceContent CurrentContent(ControlTowerSnapshot snapshot) =>
+        ExperimentPresence.ReadFresh() ?? DiscordPresenceContentFormatter.Format(snapshot);
+
     private void UpdateDiscordPresenceContent(ControlTowerSnapshot snapshot)
     {
         if (_settings is null)
@@ -332,7 +339,7 @@ public partial class MainForm : Form
             return;
         }
 
-        var content = DiscordPresenceContentFormatter.Format(snapshot);
+        var content = CurrentContent(snapshot);
         detailsValueLabel.Text = content.Details;
         stateValueLabel.Text = content.State;
         _presence.UpdateContent(content.Details, content.State);
