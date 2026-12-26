@@ -1,15 +1,25 @@
 import SwiftUI
 
 @main
-struct ChatGPTControllerM0App: App {
+@MainActor
+struct GPTControllerApp: App {
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var fleet: FleetConnection
+
     init() {
-        BackgroundRefreshScheduler.register()
+        let connection = FleetConnection()
+        _fleet = StateObject(wrappedValue: connection)
+        BackgroundRefreshScheduler.register(connection)
     }
 
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .onAppear { BackgroundRefreshScheduler.schedule() }
+                .environmentObject(fleet)
+                .tint(.teal)
+                .onChange(of: phase) { next in
+                    if next == .background { BackgroundRefreshScheduler.schedule(fleet) }
+                }
         }
     }
 }
