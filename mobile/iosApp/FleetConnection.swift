@@ -408,6 +408,7 @@ final class FleetConnection: ObservableObject {
         for (index, account) in accounts.enumerated() where !account.needsLogin {
             let item = WidgetAccount(
                 label: widgetNames && WidgetSnapshot.hasSharedContainer ? title(account) : "계정 \(index + 1)",
+                number: index + 1,
                 fiveHour: account.fiveHour?.remaining, weekly: account.weekly?.remaining,
                 resetAt: account.fiveHour?.exactReset, weeklyResetAt: account.weekly?.exactReset,
                 credits: account.credits?.available, creditExpiry: account.credits?.upcoming(at: Date()).first,

@@ -38,6 +38,7 @@ public object QuotaWindowMapper {
             fiveHour = fiveHour,
             weekly = weekly,
             resetCredits = mappedResetCredits,
+            planType = usage.planType?.trim()?.takeIf { it.isNotEmpty() && !it.equals("unknown", true) },
         )
     }
 

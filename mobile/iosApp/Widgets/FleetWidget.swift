@@ -104,14 +104,6 @@ private struct HomeQuota: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
-            if family == .systemLarge && snapshot.accounts.count > 1 {
-                VStack(alignment: .leading, spacing: 10) {
-                    detail
-                    Divider()
-                    otherAccounts
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            }
             if family != .systemSmall {
                 detail.fixedSize(horizontal: false, vertical: true)
             }
@@ -187,33 +179,89 @@ private struct HomeQuota: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var otherAccounts: some View {
-        Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 9) {
-            GridRow {
-                Text("다른 계정")
-                Text("5시간").gridColumnAlignment(.trailing)
-                Text("주간").gridColumnAlignment(.trailing)
-                Text("조회").gridColumnAlignment(.trailing)
-            }
-            .foregroundStyle(.secondary)
-            ForEach(1..<min(snapshot.accounts.count, 4), id: \.self) { index in
-                let item = snapshot.accounts[index]
-                GridRow {
-                    Text(item.title(index)).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(percent(item.fiveHour))
-                    Text(percent(item.weekly))
-                    Text(item.status(at: date)).foregroundStyle(.secondary)
+}
+
+private struct AccountTable: View {
+    let accounts: [WidgetAccount]
+    let date: Date
+    let family: WidgetFamily
+
+    private var small: Bool { family == .systemSmall }
+    private var large: Bool { family == .systemLarge }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            row("계정", "5시간", "주간", status: "조회", header: true)
+                .foregroundStyle(.secondary)
+                .font(.system(size: small ? 10 : 12, weight: .medium))
+            ForEach(accounts.indices, id: \.self) { index in
+                let item = accounts[index]
+                Divider()
+                VStack(alignment: .leading, spacing: 4) {
+                    row(item.title(index), percent(item.fiveHour), percent(item.weekly),
+                        status: item.status(at: date))
+                        .font(.system(size: small ? 11 : 14, weight: .semibold))
+                        .foregroundColor(item.current(at: date) ? .primary : .secondary)
+                    if large {
+                        Text("5시간 초기화 \(resetText(item.resetAt, at: date)) · 초기화권 \(item.credits.map { "\($0)개" } ?? "UNKNOWN")")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
+                .frame(maxHeight: .infinity)
                 .accessibilityElement(children: .combine)
-            }
-            if snapshot.accounts.count > 4 {
-                Text("앱에서 \(snapshot.accounts.count - 4)개 더 보기")
-                    .gridCellColumns(4)
-                    .foregroundStyle(.secondary)
+                .accessibilityLabel("\(item.title(index)), 5시간 잔여 \(percent(item.fiveHour)), 주간 잔여 \(percent(item.weekly)), \(item.status(at: date))")
             }
         }
-        .font(.caption)
-        .minimumScaleFactor(0.85)
+        .lineLimit(1)
+        .minimumScaleFactor(0.65)
+        .monospacedDigit()
+        .privacySensitive()
+    }
+
+    private func row(_ name: String, _ fiveHour: String, _ weekly: String,
+                     status: String, header: Bool = false) -> some View {
+        HStack(spacing: small ? 3 : 8) {
+            Text(name)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(fiveHour).frame(width: small ? 39 : 62, alignment: .trailing)
+            Text(weekly).frame(width: small ? 39 : 62, alignment: .trailing)
+            if !small {
+                Text(status).frame(width: 62, alignment: .trailing)
+                    .font(.caption2).foregroundStyle(.secondary)
+            } else if !header && status != "최근 확인" {
+                Image(systemName: "clock").font(.system(size: 9))
+            } else {
+                Color.clear.frame(width: 9, height: 9)
+            }
+        }
+    }
+}
+
+private struct LockAccounts: View {
+    let accounts: [WidgetAccount]
+    let date: Date
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("5시간 잔여 · ◷ 이전 기록").font(.caption2)
+            Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 2) {
+                ForEach(0..<((accounts.count + 1) / 2), id: \.self) { row in
+                    GridRow {
+                        ForEach(0..<2, id: \.self) { column in
+                            let index = row * 2 + column
+                            if index < accounts.count {
+                                let item = accounts[index]
+                                let label = String(item.number ?? index + 1)
+                                Text("\(label) · \(percent(item.fiveHour))\(item.current(at: date) ? "" : " ◷")")
+                                    .font(.caption.weight(.semibold))
+                                    .accessibilityLabel("계정 \(label), 5시간 잔여 \(percent(item.fiveHour)), \(item.status(at: date))")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65).privacySensitive()
     }
 }
 
@@ -275,8 +323,13 @@ private struct FleetWidgetView: View {
     @ViewBuilder private var content: some View {
         if let snapshot = entry.snapshot, let account = snapshot.accounts.first {
             let now = max(entry.date, Date())
-            if accessory {
+            let visible = Array(snapshot.accounts.prefix(4))
+            if family == .accessoryRectangular && visible.count > 1 {
+                LockAccounts(accounts: visible, date: now)
+            } else if accessory {
                 LockQuota(account: account, date: now, family: family).privacySensitive()
+            } else if visible.count > 1 {
+                AccountTable(accounts: visible, date: now, family: family)
             } else {
                 HomeQuota(snapshot: snapshot, account: account, date: now, family: family)
             }
@@ -300,7 +353,7 @@ struct FleetWidget: Widget {
             FleetWidgetView(entry: entry)
         }
         .configurationDisplayName("계정 한도")
-        .description("우선 계정의 5시간·주간 잔여 한도와 초기화 시각을 표시합니다.")
+        .description("홈 화면에 최대 4개 계정의 5시간·주간 잔여 한도를 표시합니다.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge,
                             .accessoryInline, .accessoryRectangular, .accessoryCircular])
     }

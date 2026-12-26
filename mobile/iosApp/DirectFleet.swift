@@ -122,7 +122,7 @@ final class DirectFleet {
         let connected = state == "Connected" && value.error == nil && hasWindow
         let stamp = signedOut ? nil : value.lastSuccessfulQueryAtUnixSeconds?.int64Value
         return FleetAccount(
-            id: value.profileId, name: value.displayName, plan: nil,
+            id: value.profileId, name: value.displayName, plan: quota?.planType?.capitalized,
             status: connected ? "CONNECTED" : (signedOut ? "UNKNOWN" : "ERROR"),
             stale: !connected || value.isStale, lastSuccessAt: stamp.flatMap(date),
             fiveHour: quota?.fiveHour.map(window), weekly: quota?.weekly.map(window),
