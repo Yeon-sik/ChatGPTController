@@ -5,6 +5,8 @@ using YeonsikPresence.ControlTower.Services;
 var root = Directory.CreateTempSubdirectory("gpt-controller-tests-").FullName;
 try
 {
+    InstalledStartupTests.Run(root);
+    Console.WriteLine("PASS installed desktop configuration and mode guard");
     await AdapterTests.Run(true);
     Console.WriteLine("PASS provider adapters");
     using (var queue = new Store(Path.Combine(root, "queue"), true)) await ControllerTests.Run(queue);

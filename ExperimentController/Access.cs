@@ -11,7 +11,7 @@ public sealed class Settings
     public string? Remote { get; }
     public bool Test { get; }
 
-    public Settings()
+    public Settings(string? installedPassword = null)
     {
         static string? Env(string key) => Environment.GetEnvironmentVariable("EXP_" + key)?.Trim() is {Length:>0} s ? s : null;
         Test = (Env("MODE") ?? "TEST") switch
@@ -27,7 +27,7 @@ public sealed class Settings
         if (!Path.IsPathFullyQualified(Root) || Root.StartsWith('\\') ||
             new Archive.DriveFolder(Root, Env("DRIVE_FOLDER")).OverlapsStorage)
             throw new InvalidOperationException("Use a local, absolute data path outside the Drive directory.");
-        Password = Env("ADMIN_PASSWORD") is {Length: >= 20 and <= 200} password ? password :
+        Password = (installedPassword ?? Env("ADMIN_PASSWORD")) is {Length: >= 20 and <= 200} password ? password :
             throw new InvalidOperationException("Set EXP_ADMIN_PASSWORD (20-200 characters) or use Start-Experiment.ps1.");
         if (Env("REMOTE_ORIGIN") is string origin)
         {
@@ -64,6 +64,9 @@ public sealed class Access(Settings settings)
         if (!local && origin != settings.Remote) { ctx.Response.StatusCode = 403; return; }
         if (!request.Path.StartsWithSegments("/api"))
         {
+            // Only the local desktop needs to distinguish a running process from edited settings.
+            if (local && HttpMethods.IsGet(request.Method) && request.Path == "/")
+                headers["X-Experiment-Mode"] = settings.Test ? "TEST" : "LIVE";
             if (request.Path.Value is "/" or "/index.html" or "/style.css" or "/app.js" or "/shared.js"
                 or "/finance.js" or "/archive.js" or "/views.js" or "/icon.svg") await next(ctx);
             else ctx.Response.StatusCode = 404;

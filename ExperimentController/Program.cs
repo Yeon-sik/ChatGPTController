@@ -5,7 +5,7 @@ using ExperimentController.Adapters;
 using ExperimentController.Archive;
 using ExperimentController.Finance;
 
-var settings = new Settings();
+var settings = args is ["--desktop-launch", var mode] ? InstalledStartup.Load(mode) : new Settings();
 using var shutdown = new EventWaitHandle(false, EventResetMode.AutoReset,
     $@"Local\GPTController-Stop-{settings.Port}", out var first);
 if (!first) throw new InvalidOperationException("Controller already running on the configured port.");
