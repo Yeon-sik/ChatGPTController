@@ -6,7 +6,7 @@
 
 ## 1. 노트북에서 로컬 접속 확인
 
-설치 스크립트를 실행한 Windows 계정에서 기본 설치 경로를 사용하는 예입니다. 이미 실행 중이면 실행 명령을 건너뜁니다.
+노트북의 **GPT Controller → 총합 관제탑 → 수익화 실험**에서 서버 실행 상태를 확인합니다. 서버만 별도로 시작하려면 설치한 Windows 계정에서 아래 명령을 사용합니다. 이미 실행 중이면 건너뜁니다.
 
 ```powershell
 $launcher = Join-Path $env:LOCALAPPDATA 'YeonsikPresence\ExperimentApp\Start-Experiment.ps1'
@@ -53,7 +53,7 @@ EXP_PORT=5138
 EXP_REMOTE_ORIGIN=https://lab-notebook.example.ts.net
 ```
 
-실행 중인 작업과 녹화가 없는지 확인한 뒤 관제 앱을 종료하고 1단계의 실행 명령으로 다시 시작합니다. 설치된 실행 스크립트는 기존 `EXP_*` 환경 변수를 지우고 위 파일을 읽습니다. PowerShell에서만 값을 바꾸면 적용되지 않습니다. 설정 파일은 다른 기기로 복사하지 마세요.
+실행 중인 작업과 녹화가 없는지 확인한 뒤 **서버 종료**를 누르고 설정을 저장한 다음 **서버 시작**을 누릅니다. 창을 닫아도 서버는 계속 실행됩니다. 설치본은 기존 `EXP_*` 환경 변수를 지우고 위 파일을 읽습니다. 설정 파일은 다른 기기로 복사하지 마세요. 실험 탭의 **주소 복사**로 설정값을 가져올 수 있습니다.
 
 앱은 원격 요청의 `Host`를 사용해 만든 HTTPS 주소와 `EXP_REMOTE_ORIGIN`이 정확히 일치할 때만 원격 주소를 허용합니다. 브라우저가 보낸 API `Origin`도 같은 주소여야 합니다. 현재 [Tailscale Serve의 HTTP 프록시 구현](https://github.com/tailscale/tailscale/blob/main/ipn/ipnlocal/serve.go#L983-L1003)은 이 구성에서 원래 `Host`를 유지합니다. 중간 프록시에서 호스트를 `127.0.0.1:5138`로 바꾸거나 출처 검사를 해제하지 마세요.
 
@@ -80,7 +80,7 @@ tailscale serve --bg --https=443 http://127.0.0.1:5138 off
 tailscale serve status
 ```
 
-`controller.env`에서 `EXP_REMOTE_ORIGIN=`으로 비우고 앱을 재시작합니다. 로컬 로그인은 가능하고 원격 주소는 열리지 않는지 확인합니다. 분실한 기기가 있다면 Tailscale 관리자 콘솔에서 해당 기기의 접근 권한도 해제합니다. 비밀번호 유출이 의심되면 관제 앱을 종료한 후 저장소 루트에서 `.\scripts\Install-Experiment.ps1 -RotatePassword`로 비밀번호를 교체하고 다시 실행합니다.
+실험 작업을 확인하고 서버를 종료한 뒤 `controller.env`에서 `EXP_REMOTE_ORIGIN=`으로 비우고 서버를 다시 시작합니다. 로컬 로그인은 가능하고 원격 주소는 열리지 않는지 확인합니다. 분실한 기기가 있다면 Tailscale 관리자 콘솔에서 해당 기기의 접근 권한도 해제합니다. 비밀번호 유출이 의심되면 서버와 관제 앱을 모두 종료한 후 저장소 루트에서 `.\scripts\Install-Experiment.ps1 -RotatePassword`로 비밀번호를 교체하고 다시 실행합니다.
 
 ## 연결 문제 진단
 

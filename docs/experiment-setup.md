@@ -4,8 +4,8 @@
 
 ## 1. Windows 준비
 
-- Windows 10/11 x64의 실험 전용 일반 사용자로 실행한다. PowerShell 7을 권장한다. 재부팅 후에는 같은 Windows 계정으로 로그인해야 한다.
-- 배포 ZIP은 .NET과 ASP.NET Core, Windows Desktop 런타임을 포함한다. 로컬 폴더에 압축을 풀고 그 위치에서 PowerShell을 연다. ZIP 내부의 `app`과 `scripts`, `.env.example`을 함께 유지한다.
+- Windows 10/11 x64의 실험 전용 일반 사용자로 실행한다. 설치는 PowerShell 7을 권장한다. 재부팅 후에는 같은 Windows 계정으로 로그인해야 한다. 내장 화면은 Microsoft Edge WebView2 Runtime을 사용한다. 런타임이 없으면 탭에서 **브라우저로 열기**를 사용한다.
+- 배포 ZIP은 .NET과 ASP.NET Core, Windows Desktop 런타임을 포함한다. Actions에서 받았다면 내부의 `GPT-Controller-win-x64.zip`까지 풀고 `app`과 `scripts`, `.env.example`이 나란히 있는 위치에서 PowerShell을 연다.
 - 소스에서 직접 설치할 때는 .NET 8 대상 빌드를 지원하는 SDK와 .NET 8 Desktop, ASP.NET Core 런타임이 필요하다. 소스 루트에서 같은 설치 명령을 사용한다. 다른 PC에 옮길 ZIP은 `./scripts/Package-Experiment.ps1`로 만든다.
 - 기존 데스크톱 앱의 설정, 모바일 앱, 기본 Codex 프로필과 실험 DB는 각각 별개다. 기존 데스크톱 자동 시작 설정도 바꾸지 않는다.
 
@@ -13,11 +13,22 @@
 
 ```powershell
 .\scripts\Install-Experiment.ps1
-.\scripts\Start-Experiment.ps1 -ShowPassword
-.\scripts\Start-Experiment.ps1
 ```
 
-첫 실행 시 [로컬 대시보드](http://127.0.0.1:5138)를 연다. 표시했던 비밀번호로 로그인한다. 비밀번호를 보는 터미널의 녹화와 화면 공유는 끈다. 다른 창에서 앱을 실행할 때는 비밀번호를 확인한 창을 닫는다. 비밀번호는 Windows 사용자에게 귀속되는 [DPAPI](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/convertfrom-securestring)로 보호한다. 다른 노트북에는 설치 명령으로 새 비밀번호를 만든다.
+기본 설치는 바탕화면에 **GPT Controller** 바로가기를 만든다. 이름이 겹치면 번호가 붙는다. `-NoShortcut`으로 생성을 생략할 수 있다. 기존 바로가기는 이전 실행 파일을 가리킬 수 있다. 새 바로가기 또는 설치 폴더의 `YeonsikPresence.exe`를 연다.
+
+- **전송 모드**는 기존 사용량 확인과 Discord 전송에 사용한다. 실험 서버를 건드리지 않는다.
+- **총합 관제탑**은 **수익화 실험** 탭을 먼저 연다. 설치한 TEST 서버를 시작하거나 기존 서버에 연결한다. LIVE 기동은 확인 후에만 진행한다. 기존 Discord 설정이 없어도 대시보드에 로그인할 수 있다.
+- 트레이에서 **실행 모드 변경**을 선택할 수 있다. 창 닫기와 전송 모드 전환 후에도 서버는 유지된다. 실험 탭의 **서버 종료**로 별도 종료한다. 중지한 상태에서 새로고침하면 상태만 조회한다.
+- 서버 상태는 10초마다 로컬 로그인 화면과 비인증 API의 401 응답을 확인한다. 상단 **새로고침**은 내장 페이지의 입력 내용을 유지한다. 실험 데이터 갱신은 대시보드 안의 **새로고침**을 사용한다. 외부 접속 주소는 `EXP_REMOTE_ORIGIN`의 설정값이다. **주소 복사**가 가능해도 실제 원격 접속은 다른 기기로 검증해야 한다.
+
+**비밀번호는 사용자 본인만 확인한다.** 녹화와 화면 공유를 끈 뒤 별도 PowerShell 창에서 다음 명령을 실행하고 창을 닫는다. 채팅이나 로그에 출력을 붙여 넣지 않는다.
+
+```powershell
+& "$env:LOCALAPPDATA\YeonsikPresence\ExperimentApp\Start-Experiment.ps1" -ShowPassword
+```
+
+내장 화면 또는 [로컬 대시보드](http://127.0.0.1:5138)에 로그인한다. 비밀번호는 Windows 사용자에게 귀속되는 [DPAPI](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/convertfrom-securestring)로 보호한다. 다른 노트북에는 설치 명령으로 새 비밀번호를 만든다.
 
 | 로컬 위치 | 역할 |
 | --- | --- |
@@ -27,10 +38,10 @@
 | `%LOCALAPPDATA%\YeonsikPresence\Experiments\test` 및 `live` | 모드별 SQLite와 로컬 보관함. `EXP_DATA_ROOT`를 바꾸면 지정한 로컬 디렉터리 아래에 생성 |
 | `%LOCALAPPDATA%\YeonsikPresence\Experiments\startup.log` | 실행 파일 비정상 종료 시각과 종료 코드 |
 
-일반 실행은 위 시작 명령을 유지한다. 숨겨진 자동 시작 인스턴스도 별도 PowerShell에서 `.\scripts\Start-Experiment.ps1 -StopServer`로 종료 요청할 수 있다. **서버 종료는 비상 정지와 다르다.** 일반 종료 후 아직 시작되지 않은 배정 작업은 다음 실행에서 재개할 수 있다. 재개를 원하지 않으면 비상 정지를 먼저 누른다. 종료 후 설정을 수정한다. 포트 변경 전 기존 포트 설정으로 먼저 종료한다.
+총합 관제탑은 서버 실행 파일에 모드만 넘긴다. 서버가 직접 설정과 DPAPI 비밀번호를 읽는다. 별도 PowerShell에서 `.\scripts\Start-Experiment.ps1 -StopServer`로도 종료할 수 있다. 일반 종료 후 아직 시작되지 않은 배정 작업은 다음 실행에서 재개될 수 있다. 재개를 원하지 않으면 **비상 정지**를 먼저 누른다. 포트를 포함한 설정은 서버 종료 후 변경한다.
 
 - 설치 폴더가 기본값이면 `& "$env:LOCALAPPDATA\YeonsikPresence\ExperimentApp\Start-Experiment.ps1"`로도 실행할 수 있다.
-- 이전 설치본을 완전히 종료한 뒤 설치 스크립트에 `-AutoStart`를 붙이면 현재 사용자의 로그인 시 시작한다. 해제는 `-DisableAutoStart`다. 별도 Run 키 `GPTExperiment`를 사용한다. 일반 설치에서는 등록하지 않는다.
+- Windows 자동 실행은 두 가지다. 데스크톱 앱의 **Windows 시작 시 자동 실행**은 전송 모드를 최소 창으로 연다. 설치 스크립트의 `-AutoStart`는 별도 Run 키 `GPTExperiment`로 서버 자체를 시작하므로 앱의 모드 선택 및 LIVE 확인 창을 거치지 않는다. 일반 설치는 이 항목을 새로 등록하거나 해제하지 않는다. 기존 등록을 해제하려면 두 프로그램을 종료한 뒤 설치 시 `-DisableAutoStart`를 사용한다.
 - 비밀번호 교체는 종료 후 `-RotatePassword`를 붙여 다시 설치한다. 기존 운영 설정과 DB는 유지된다.
 - 소스 실행 시 별도 프로세스 환경에 20~200자의 무작위 `EXP_ADMIN_PASSWORD`를 지정하고 `dotnet run --project ExperimentController`를 사용한다. 이 경로는 설치본의 설정 파일을 자동으로 읽지 않는다. 설치본 런처는 설정 파일의 `EXP_이름=값`만 읽고 관리자 비밀번호는 DPAPI에서 주입한다. 따옴표, 변수 치환, 인라인 주석은 지원하지 않는다.
 
