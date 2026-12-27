@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ExperimentApp.ps1')
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $dist = Join-Path $root 'dist'
 $stage = Join-Path (Join-Path $root '.test-output') ('package-' + [Guid]::NewGuid().ToString('N'))
@@ -9,9 +10,9 @@ $bin = Join-Path $stage 'app'
 $docs = Join-Path $stage 'docs'
 $scripts = Join-Path $stage 'scripts'
 New-Item -Path $dist,$bin,$docs,$scripts -ItemType Directory -Force | Out-Null
-dotnet publish (Join-Path $root 'ExperimentController\ExperimentController.csproj') -c Release -r win-x64 --self-contained true -p:DebugType=None -o $bin
-if ($LASTEXITCODE) { throw 'Controller publish failed.' }
-foreach ($file in 'Install-Experiment.ps1','Start-Experiment.ps1') {
+Publish-ExperimentApp -AppDir $bin
+Assert-ExperimentApp -AppDir $bin
+foreach ($file in 'ExperimentApp.ps1','Install-Experiment.ps1','Start-Experiment.ps1') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $scripts
 }
 Copy-Item -LiteralPath (Join-Path $root '.env.example') -Destination $stage
@@ -25,7 +26,9 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead($target)
 try {
     $names = $zip.Entries.FullName -replace '\\','/'
-    foreach ($required in 'app/ExperimentController.exe','app/wwwroot/index.html','app/coreclr.dll','app/e_sqlite3.dll','scripts/Install-Experiment.ps1','scripts/Start-Experiment.ps1','.env.example') {
+    foreach ($required in 'app/ExperimentController.exe','app/YeonsikPresence.exe','app/wwwroot/index.html',
+        'app/WebView2Loader.dll','scripts/ExperimentApp.ps1','scripts/Install-Experiment.ps1',
+        'scripts/Start-Experiment.ps1','.env.example') {
         if ($required -notin $names) { throw "Missing bundle file: $required" }
     }
     if ($names -match '(\.dpapi|\.sqlite|\.log|controller\.env)$') { throw 'Unexpected private data.' }
