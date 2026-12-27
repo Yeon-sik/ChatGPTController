@@ -104,6 +104,7 @@ partial class MainForm
         var menu = new ContextMenuStrip(components);
         menu.Items.Add("Show", null, (_, _) => ShowWindow());
         menu.Items.Add("최소 모드", null, (_, _) => ShowMinimalMode());
+        menu.Items.Add("실행 모드 변경", null, (_, _) => ChooseMode());
         menu.Items.Add("Apply Presence", null, ApplyButton_Click);
         menu.Items.Add("Stop Presence", null, StopButton_Click);
         menu.Items.Add("Settings", null, SettingsButton_Click);

@@ -1,6 +1,8 @@
 ﻿using System.Drawing;
 using System.Net;
 using System.Text.Json;
+using YeonsikPresence;
+using YeonsikPresence.Experiments;
 using YeonsikPresence.AccountFleet.Models;
 using YeonsikPresence.AccountFleet.Services;
 using YeonsikPresence.AccountFleet.Views;
@@ -11,6 +13,9 @@ using YeonsikPresence.Models;
 using YeonsikPresence.Services;
 using YeonsikPresence.Validation;
 using ControlTowerTaskStatus = YeonsikPresence.ControlTower.Models.TaskStatus;
+
+if (args is ["--probe-experiment", var appDir, var output])
+    return await ExperimentDesktopProbe.RunAsync(appDir, output);
 
 if (args.Length == 2 &&
     string.Equals(args[0], "--render-control-tower", StringComparison.Ordinal))
@@ -3109,6 +3114,25 @@ Check(
 Check(
     tabShell.HasMinimalModeButton,
     "main form exposes the minimal-mode action");
+
+var fullShell = await StaTest.RunAsync(() =>
+{
+    using var form = new MainForm(LaunchMode.Full);
+    var tabs = form.Controls.OfType<TabControl>().Single();
+    return tabs.TabPages.Count == 4 && tabs.SelectedIndex == 3 &&
+           tabs.SelectedTab?.Text == "수익화 실험" &&
+           tabs.SelectedTab.Controls.OfType<ExperimentView>().Count() == 1 &&
+           tabs.TabPages[0].Text == "작업 관제탑" && tabs.TabPages[1].Text == "계정 Fleet" &&
+           tabs.TabPages[2].Text == "디스코드 송신";
+});
+Check(fullShell, "full controller starts on the experiment tab alongside all three original tabs");
+var experimentOrigin = new Uri("http://127.0.0.1:5138");
+Check(ExperimentDashboard.AllowsNavigation(experimentOrigin, "http://127.0.0.1:5138/#finance") &&
+    !ExperimentDashboard.AllowsNavigation(experimentOrigin, "http://127.0.0.1:5139/") &&
+    !ExperimentDashboard.AllowsNavigation(experimentOrigin, "https://example.com") &&
+    !ExperimentDashboard.AllowsNavigation(experimentOrigin, "http://example.com@127.0.0.1:5138/"),
+    "embedded dashboard accepts only the verified loopback server");
+ExperimentServerTests.Run(Check);
 
 var fleetCardRendered = await StaTest.RunAsync(() =>
 {

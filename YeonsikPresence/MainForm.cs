@@ -5,6 +5,7 @@ using YeonsikPresence.AccountFleet.Views;
 using YeonsikPresence.ControlTower.Models;
 using YeonsikPresence.ControlTower.Services;
 using YeonsikPresence.ControlTower.Views;
+using YeonsikPresence.Experiments;
 using YeonsikPresence.Models;
 using YeonsikPresence.Services;
 
@@ -23,8 +24,12 @@ public partial class MainForm : Form
     private readonly WindowsStartupService _startupService;
     private readonly bool _startInMinimalMode;
     private PresenceSettings? _settings;
+    private ExperimentView? _experiment;
 
     public MainForm(bool startInMinimalMode = false)
+        : this(LaunchMode.Transmission, startInMinimalMode) { }
+
+    internal MainForm(LaunchMode mode, bool startInMinimalMode = false)
     {
         _startInMinimalMode = startInMinimalMode;
         InitializeComponent();
@@ -40,6 +45,7 @@ public partial class MainForm : Form
 
         controlTowerTabPage.Controls.Add(_controlTowerView);
         accountFleetTabPage.Controls.Add(_accountFleetView);
+        SetMode(mode);
 
         _controlTower.SnapshotChanged += OnControlTowerSnapshotChanged;
         _controlTowerView.RefreshRequested += (_, _) => _controlTower.RequestRefresh();
@@ -75,6 +81,54 @@ public partial class MainForm : Form
 
         UiTheme.ThemeChanged += MainForm_ThemeChanged;
         Load += OnLoaded;
+        Shown += async (_, _) =>
+        {
+            if (_experiment != null) await _experiment.StartSessionAsync();
+        };
+    }
+
+    private async void ChooseMode()
+    {
+        ShowWindow();
+        using var dialog = new LaunchModeDialog { StartPosition = FormStartPosition.CenterParent };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        var enteringFull = _experiment == null && dialog.SelectedMode == LaunchMode.Full;
+        SetMode(dialog.SelectedMode);
+        UpdateDiscordPresenceContent(_controlTower.Current);
+        if (enteringFull) await _experiment!.StartSessionAsync();
+    }
+
+    private void SetMode(LaunchMode mode)
+    {
+        if (mode == LaunchMode.Full)
+        {
+            if (_experiment == null)
+            {
+                var page = new TabPage("수익화 실험")
+                {
+                    BackColor = UiTheme.WorkspaceBackground,
+                    Padding = new Padding(UiTheme.Space2),
+                    UseVisualStyleBackColor = false
+                };
+                _experiment = new ExperimentView(new ExperimentServer()) { Dock = DockStyle.Fill };
+                page.Controls.Add(_experiment);
+                mainTabs.TabPages.Add(page);
+            }
+            mainTabs.SelectedTab = (TabPage)_experiment.Parent!;
+            Text = "GPT Controller · 총합 관제탑";
+        }
+        else
+        {
+            mainTabs.SelectedIndex = 0;
+            if (_experiment?.Parent is TabPage page)
+            {
+                mainTabs.TabPages.Remove(page);
+                page.Dispose();
+                _experiment = null;
+            }
+            Text = "GPT Controller · 전송 모드";
+        }
+        notifyIcon.Text = Text;
     }
 
     private void OnLoaded(object? sender, EventArgs e)
@@ -85,7 +139,8 @@ public partial class MainForm : Form
 
         if (!_settingsService.TryLoad(out _settings))
         {
-            OpenSettings();
+            // The experiment server has its own authentication. Discord setup can wait.
+            if (_experiment == null) OpenSettings();
             return;
         }
 
@@ -329,8 +384,8 @@ public partial class MainForm : Form
         UpdateDiscordPresenceContent(snapshot);
     }
 
-    private static DiscordPresenceContent CurrentContent(ControlTowerSnapshot snapshot) =>
-        ExperimentPresence.ReadFresh() ?? DiscordPresenceContentFormatter.Format(snapshot);
+    private DiscordPresenceContent CurrentContent(ControlTowerSnapshot snapshot) =>
+        (_experiment == null ? null : ExperimentPresence.ReadFresh()) ?? DiscordPresenceContentFormatter.Format(snapshot);
 
     private void UpdateDiscordPresenceContent(ControlTowerSnapshot snapshot)
     {
