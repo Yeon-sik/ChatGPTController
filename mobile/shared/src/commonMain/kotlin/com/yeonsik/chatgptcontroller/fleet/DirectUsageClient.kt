@@ -52,6 +52,7 @@ public sealed class DirectQueryResult {
 public class DirectUsageClient(
     private val httpEngine: DirectHttpEngine = platformDirectHttpEngine(),
     private val endpoints: DirectUsageEndpointConfig = DirectUsageEndpointConfig(),
+    private val allowUsageWithoutCreditDetails: Boolean = false,
 ) {
     public suspend fun query(
         credential: EphemeralFleetCredential?,
@@ -85,6 +86,14 @@ public class DirectUsageClient(
             )
         }
 
+        // The iOS monitor can still show confirmed usage if the optional second
+        // request fails. Never reuse previous credit details or assume a zero.
+        fun missingDetails(error: DirectQueryResult.Failure): DirectQueryResult {
+            if (!allowUsageWithoutCreditDetails) return error
+            val partial = QuotaWindowMapper.map(usage, null, previous)
+            if (partial.fiveHour == null && partial.weekly == null) return error
+            return DirectQueryResult.Success(partial)
+        }
         val resetCreditsBody = when (
             val result = readJson(
                 DirectQueryEndpoint.ResetCredits,
@@ -93,20 +102,18 @@ public class DirectUsageClient(
             )
         ) {
             is JsonRead.Success -> result.body
-            is JsonRead.Failed -> return result.result
+            is JsonRead.Failed -> return missingDetails(result.result)
         }
 
         val resetCredits = try {
             DirectResponseParser.parseResetCredits(resetCreditsBody)
         } catch (_: SerializationException) {
-            return failure(
-                endpoint = DirectQueryEndpoint.ResetCredits,
-                kind = DirectUsageFailureKind.MalformedJson,
+            return missingDetails(
+                failure(DirectQueryEndpoint.ResetCredits, DirectUsageFailureKind.MalformedJson),
             )
         } catch (_: Exception) {
-            return failure(
-                endpoint = DirectQueryEndpoint.ResetCredits,
-                kind = DirectUsageFailureKind.Schema,
+            return missingDetails(
+                failure(DirectQueryEndpoint.ResetCredits, DirectUsageFailureKind.Schema),
             )
         }
 

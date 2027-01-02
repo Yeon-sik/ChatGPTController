@@ -16,6 +16,7 @@ import platform.CoreFoundation.CFDataGetLength
 import platform.CoreFoundation.CFDictionaryAddValue
 import platform.CoreFoundation.CFDictionaryCreateMutable
 import platform.CoreFoundation.CFDictionaryRef
+import platform.CoreFoundation.CFMutableDictionaryRef
 import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.CFStringCreateWithCString
 import platform.CoreFoundation.CFTypeRef
@@ -31,6 +32,9 @@ import platform.Security.SecItemUpdate
 import platform.Security.errSecDuplicateItem
 import platform.Security.errSecItemNotFound
 import platform.Security.errSecSuccess
+import platform.Security.kSecAttrAccessible
+import platform.Security.kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+import platform.Security.kSecAttrAccessGroup
 import platform.Security.kSecAttrAccount
 import platform.Security.kSecAttrService
 import platform.Security.kSecClass
@@ -45,7 +49,7 @@ public actual fun platformCredentialStore(context: Any?): CredentialStore =
 
 /** Keychain generic-password item; the token payload never enters UserDefaults/files. */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-private class IosKeychainCredentialStore : CredentialStore {
+internal class IosKeychainCredentialStore(private val privateGroup: String? = null) : CredentialStore {
     override suspend fun load(): StoredFleetState? {
         return try {
             val query = baseQuery(includeData = true)
@@ -89,8 +93,12 @@ private class IosKeychainCredentialStore : CredentialStore {
                         if (updateStatus == errSecItemNotFound) {
                             val addQuery = baseQuery(includeData = false, data = payload)
                             try {
-                                val addStatus = SecItemAdd(addQuery, null)
-                                if (addStatus != errSecSuccess && addStatus != errSecDuplicateItem) {
+                                // A competing insert does not mean our rotated credentials were saved.
+                                val status = when (val added = SecItemAdd(addQuery, null)) {
+                                    errSecDuplicateItem -> SecItemUpdate(query, attributes)
+                                    else -> added
+                                }
+                                if (status != errSecSuccess) {
                                     throw CredentialStoreException()
                                 }
                             } finally {
@@ -157,8 +165,13 @@ private class IosKeychainCredentialStore : CredentialStore {
             }
             data?.let {
                 CFDictionaryAddValue(query, kSecValueData, it)
+                CFDictionaryAddValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+                scopeWrite(query)
             }
             return query
+        } catch (error: Exception) {
+            CFRelease(query)
+            throw error
         } finally {
             CFRelease(service)
             CFRelease(account)
@@ -172,8 +185,27 @@ private class IosKeychainCredentialStore : CredentialStore {
             kCFTypeDictionaryKeyCallBacks.ptr,
             kCFTypeDictionaryValueCallBacks.ptr,
         )!!
-        CFDictionaryAddValue(attributes, kSecValueData, data)
-        return attributes
+        try {
+            CFDictionaryAddValue(attributes, kSecValueData, data)
+            CFDictionaryAddValue(attributes, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+            scopeWrite(attributes)
+            return attributes
+        } catch (error: Exception) {
+            CFRelease(attributes)
+            throw error
+        }
+    }
+
+    // Keep the original selector for upgrades. Assign the host-only group on
+    // insert or update, so an older saved profile moves on its next write.
+    private fun scopeWrite(attributes: CFMutableDictionaryRef) {
+        val name = privateGroup ?: return
+        val group = name.asCFString() ?: throw CredentialStoreException()
+        try {
+            CFDictionaryAddValue(attributes, kSecAttrAccessGroup, group)
+        } finally {
+            CFRelease(group)
+        }
     }
 
     private companion object {
