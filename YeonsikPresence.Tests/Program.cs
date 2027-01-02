@@ -1,6 +1,8 @@
 ﻿using System.Drawing;
 using System.Net;
 using System.Text.Json;
+using YeonsikPresence;
+using YeonsikPresence.Experiments;
 using YeonsikPresence.AccountFleet.Models;
 using YeonsikPresence.AccountFleet.Services;
 using YeonsikPresence.AccountFleet.Views;
@@ -11,6 +13,9 @@ using YeonsikPresence.Models;
 using YeonsikPresence.Services;
 using YeonsikPresence.Validation;
 using ControlTowerTaskStatus = YeonsikPresence.ControlTower.Models.TaskStatus;
+
+if (args is ["--probe-experiment", var appDir, var output])
+    return await ExperimentDesktopProbe.RunAsync(appDir, output);
 
 if (args.Length == 2 &&
     string.Equals(args[0], "--render-control-tower", StringComparison.Ordinal))
@@ -3110,6 +3115,25 @@ Check(
     tabShell.HasMinimalModeButton,
     "main form exposes the minimal-mode action");
 
+var fullShell = await StaTest.RunAsync(() =>
+{
+    using var form = new MainForm(LaunchMode.Full);
+    var tabs = form.Controls.OfType<TabControl>().Single();
+    return tabs.TabPages.Count == 4 && tabs.SelectedIndex == 3 &&
+           tabs.SelectedTab?.Text == "수익화 실험" &&
+           tabs.SelectedTab.Controls.OfType<ExperimentView>().Count() == 1 &&
+           tabs.TabPages[0].Text == "작업 관제탑" && tabs.TabPages[1].Text == "계정 Fleet" &&
+           tabs.TabPages[2].Text == "디스코드 송신";
+});
+Check(fullShell, "full controller starts on the experiment tab alongside all three original tabs");
+var experimentOrigin = new Uri("http://127.0.0.1:5138");
+Check(ExperimentDashboard.AllowsNavigation(experimentOrigin, "http://127.0.0.1:5138/#finance") &&
+    !ExperimentDashboard.AllowsNavigation(experimentOrigin, "http://127.0.0.1:5139/") &&
+    !ExperimentDashboard.AllowsNavigation(experimentOrigin, "https://example.com") &&
+    !ExperimentDashboard.AllowsNavigation(experimentOrigin, "http://example.com@127.0.0.1:5138/"),
+    "embedded dashboard accepts only the verified loopback server");
+ExperimentServerTests.Run(Check);
+
 var fleetCardRendered = await StaTest.RunAsync(() =>
 {
     using var view = new AccountFleetView();
@@ -3348,7 +3372,7 @@ var staleFutureResetRendered = await StaTest.RunAsync(() =>
         .ToArray();
     var expectedReset = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
         resetAt,
-        "Korea Standard Time").ToString("yy.MM.dd HH:mm");
+        "Korea Standard Time").ToString("MM/dd HH:mm:ss");
     return labels.Any(label => label.Contains(
                $"이전 예정 {expectedReset} (KST)",
                StringComparison.Ordinal)) &&
@@ -3558,9 +3582,8 @@ var fleetDetailContract = await StaTest.RunAsync(() =>
     host.Controls.Add(view);
     var loginRequested = false;
     view.LoginRequested += (_, _) => loginRequested = true;
-    var firstExpiry = DateTimeOffset.Parse(
-        "2026-10-01T00:00:00Z",
-        System.Globalization.CultureInfo.InvariantCulture);
+    // The detail view renders a live countdown, so the fixture must still be in the future.
+    var firstExpiry = DateTimeOffset.UtcNow.AddDays(1);
     var secondExpiry = firstExpiry.AddDays(3);
     view.Render(new AccountFleetSnapshot
     {
@@ -3629,10 +3652,10 @@ var fleetDetailContract = await StaTest.RunAsync(() =>
         .ToArray();
     var firstExpiryKst = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
         firstExpiry,
-        "Korea Standard Time").ToString("yy.MM.dd HH:mm");
+        "Korea Standard Time").ToString("MM/dd HH:mm:ss");
     var secondExpiryKst = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
         secondExpiry,
-        "Korea Standard Time").ToString("yy.MM.dd HH:mm");
+        "Korea Standard Time").ToString("MM/dd HH:mm:ss");
     var cardShowsNearestExpiryOnly =
         cardLabels.Any(label => label.Contains(firstExpiryKst, StringComparison.Ordinal)) &&
         cardLabels.All(label => !label.Contains(secondExpiryKst, StringComparison.Ordinal));
@@ -3874,7 +3897,7 @@ var uiContract = await StaTest.RunAsync(() =>
     var expectedNearestExpiry = DateTimeOffset
         .FromUnixTimeSeconds(1785537254)
         .ToLocalTime()
-        .ToString("yyyy-MM-dd HH:mm:ss");
+        .ToString("MM/dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
 
     var failedFilter = filterButtons.Single(button => Equals(button.Tag, "failed"));
     failedFilter.PerformClick();

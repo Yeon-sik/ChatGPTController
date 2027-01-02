@@ -10,6 +10,9 @@ Windows 10/11 x64용 개인 Codex 관제탑 겸 Discord Rich Presence 도구입�
 
 ## 프로젝트 문서
 
+- [iPhone 계정 한도 앱과 위젯](mobile/iosApp/README.md) · iOS 16 이상, 단독 조회 기본, 노트북 연결 선택, 무서명 패키지 빌드 확인
+- [GPT Controller 실험 노트북 설치와 실행](docs/experiment-setup.md) · Windows x64, 기본 TEST, 관리자 1명
+- [관제 아키텍처와 복구](docs/experiment-architecture.md) · [원격 접속](docs/experiment-remote.md) · [AI 연동 범위](docs/experiment-agents.md) · [공개 지갑과 장부](docs/experiment-finance.md) · [녹화와 Drive](docs/experiment-archive.md)
 - [Project Intro](docs/Project_Intro.md): 문제, 사용자 가치, 핵심 기능과 현재 검증 상태
 - [Project Detail](docs/Project_Detail.md): 아키텍처, 데이터 경계, 기술 의사결정, 운영과 기술 부채
 
@@ -17,12 +20,21 @@ Git의 두 Markdown 문서가 원본이며, Notion 페이지는 승인된 `main`
 
 ## 실행
 
+실험 노트북에서는 PowerShell 7로 `./scripts/Install-Experiment.ps1`을 실행하고 새 **GPT Controller** 바로가기를 엽니다. [설치 및 로그인](docs/experiment-setup.md) · [원격 접속](docs/experiment-remote.md) · [노트북 Codex 인계 프롬프트](docs/experiment-notebook-handoff.md)
+
+| 실행 모드 | 사용할 수 있는 기능 | 실험 서버 |
+| --- | --- | --- |
+| 전송 모드 | 작업 관제탑, 계정 Fleet, 디스코드 송신 | 시작하거나 중지하지 않음 |
+| 총합 관제탑 | 전송 기능과 수익화 실험 탭 | 실행 중인 서버에 연결하거나 새로 시작. LIVE 시작은 추가 확인 |
+
+수동 실행 때마다 모드를 선택합니다. 실행 중에는 트레이 아이콘을 오른쪽 클릭하고 **실행 모드 변경**을 선택하세요. **수익화 실험 → 서버 종료**에서만 관제탑이 서버에 종료를 요청합니다. 창 종료와 전송 모드 전환 후에도 원격 관제는 계속됩니다.
+
 1. Codex 관제탑을 사용하려면 Codex CLI를 설치하고 로그인합니다.
 2. Discord 송신을 사용하려면 Discord 데스크톱 앱을 실행합니다.
-3. `YeonsikPresence.exe`를 실행합니다. 탭은 **작업 관제탑**, **계정 Fleet**, **디스코드 송신**으로 분리되어 있습니다.
+3. `YeonsikPresence.exe`를 실행하고 위 두 모드 중 하나를 선택합니다.
 4. Discord를 처음 설정할 때 Application ID를 입력하고 저장합니다.
 5. 설정은 `%LocalAppData%\YeonsikPresence\settings.json`, 로그는 `%LocalAppData%\YeonsikPresence\logs\app.log`에 저장됩니다. Application ID 전체, 인증 토큰, 원문 프롬프트는 로그에 기록하지 않습니다.
-6. 필요하면 설정의 **Windows 시작 시 자동 실행**을 켭니다. 현재 실행 파일 경로가 사용자 계정의 시작 프로그램에 등록되며, Windows 로그인 후 최소 모드로 시작합니다.
+6. 설정에서 **Windows 시작 시 자동 실행**을 켜면 Windows 로그인 시 전송 모드가 최소 창으로 시작됩니다. 서버 자동 실행 등록은 별도입니다.
 
 Discord가 꺼져 있어도 앱은 계속 실행되며 5초마다 같은 RPC 클라이언트로 재연결을 시도합니다. 메인 창을 최소화하거나 **최소 모드**를 누르면 항상 위에 표시되는 작은 창으로 전환되어 `진행 작업 수`, `CLI Codex 남은 한도 + 게이지`, `초기화까지 남은 시간`만 보여줍니다. 작은 창의 **전체 보기**와 **트레이**로 표시 방식을 바꿀 수 있습니다. 트레이 메뉴에서도 Show, 최소 모드, Apply Presence, Stop Presence, Settings, Exit를 쓸 수 있으며, 메인 창의 X와 Exit는 Presence를 지운 뒤 프로세스를 종료합니다.
 
@@ -86,4 +98,4 @@ dotnet run --project .\YeonsikPresence.Tests\YeonsikPresence.Tests.csproj -c Rel
 
 실행 중인 `YeonsikPresence.exe`가 기본 Release 출력 파일을 잠그고 있다면 앱을 정상 종료하거나, 검증용으로 별도 `OutDir`을 지정합니다.
 
-최종 단일 실행 파일은 `dist\YeonsikPresence.exe`입니다. 바탕화면에는 이 파일 하나만 복사하면 됩니다.
+단일 실행 파일은 `dist\YeonsikPresence.exe`입니다. 실험 서버까지 포함하려면 `.\scripts\Package-Experiment.ps1`로 Windows x64 ZIP을 만들고 전체 압축을 푼 뒤 설치하세요.

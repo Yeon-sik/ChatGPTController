@@ -10,7 +10,9 @@ internal static class Program
         using var instance = new SingleInstanceService();
         if (!instance.IsFirstInstance)
         {
-            MessageBox.Show("Yeonsik Presence is already running.", "Yeonsik Presence", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("이미 실행 중입니다. 트레이 아이콘을 오른쪽 클릭하고 ‘실행 모드 변경’을 선택하세요.\n" +
+                "해당 메뉴가 없는 구버전은 Exit로 닫은 후 새 GPT Controller 바로가기를 여세요.",
+                "GPT Controller", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         ApplicationConfiguration.Initialize();
@@ -18,6 +20,16 @@ internal static class Program
         var startInMinimalMode = args.Contains(
             "--startup",
             StringComparer.OrdinalIgnoreCase);
-        Application.Run(new MainForm(startInMinimalMode));
+        // A saved Windows login shortcut must never silently opt into the experiment server.
+        var mode = LaunchMode.Transmission;
+        if (!startInMinimalMode)
+        {
+            if (new SettingsService(new AppLogger()).TryLoad(out var settings))
+                UiTheme.Apply(settings!.ThemeMode);
+            using var dialog = new LaunchModeDialog();
+            if (dialog.ShowDialog() != DialogResult.OK) return;
+            mode = dialog.SelectedMode;
+        }
+        Application.Run(new MainForm(mode, startInMinimalMode));
     }
 }

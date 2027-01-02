@@ -84,7 +84,7 @@ public sealed class DiscordPresenceService : IDisposable
 
     public void Retry()
     {
-        if (_disposed || _settings is null || Status == PresenceStatus.PresenceActive) return;
+        if (_disposed || _settings is null || Status is PresenceStatus.PresenceActive or PresenceStatus.PresenceStopped) return;
         Apply(_settings);
     }
     public void Stop()

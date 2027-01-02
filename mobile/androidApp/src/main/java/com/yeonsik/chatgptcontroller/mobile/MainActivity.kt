@@ -1,15 +1,23 @@
 package com.yeonsik.chatgptcontroller.mobile
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.View.MeasureSpec
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
@@ -25,6 +33,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /** Android lifecycle, platform actions, and view binding for the Fleet screen. */
 class MainActivity : Activity() {
@@ -45,10 +55,15 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LauncherIconManager.applySystemTheme(this)
         viewModel = FleetViewModel.create(applicationContext)
         FleetRefreshJobService.schedule(applicationContext)
         setContentView(buildContent())
-        screenScope.launch { render(viewModel.restoreAndQuery()) }
+        screenScope.launch {
+            val state = viewModel.restoreAndQuery()
+            render(state)
+            requestNotificationPermissionIfNeeded(state)
+        }
     }
 
     private fun buildContent(): View {
@@ -242,11 +257,25 @@ class MainActivity : Activity() {
         if (loginJob?.isActive == true) return
         loginJob = screenScope.launch {
             try {
-                render(viewModel.completePendingLogin())
+                val state = viewModel.completePendingLogin()
+                render(state)
+                requestNotificationPermissionIfNeeded(state)
             } finally {
                 loginJob = null
             }
         }
+    }
+
+    private fun requestNotificationPermissionIfNeeded(state: FleetUiState) {
+        if (state.accounts.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED) {
+            return
+        }
+        requestPermissions(
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            NOTIFICATION_PERMISSION_REQUEST_CODE,
+        )
     }
 
     private fun refreshAll() {
@@ -309,8 +338,22 @@ class MainActivity : Activity() {
                 setPadding(0, 12, 0, 12)
             }, matchParentWrapContent())
         } else {
-            state.accounts.forEach { account ->
-                container.addView(buildAccountCard(account), matchParentWrapContent())
+            state.accounts.chunked(2).forEachIndexed { rowIndex, rowAccounts ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                }
+                rowAccounts.forEachIndexed { columnIndex, account ->
+                    val accountIndex = rowIndex * 2 + columnIndex
+                    row.addView(buildAccountCard(account, accountIndex), twoColumnCardParams())
+                }
+                if (rowAccounts.size == 1) {
+                    val spacer = View(this).apply {
+                        visibility = View.INVISIBLE
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }
+                    row.addView(spacer, twoColumnCardParams())
+                }
+                container.addView(row, matchParentWrapContent())
             }
         }
     }
@@ -333,66 +376,190 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun buildAccountCard(account: AccountUiState): View {
-        val card = LinearLayout(this).apply {
+    private fun buildAccountCard(account: AccountUiState, index: Int): View {
+        val card = SquareCardLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16, 14, 16, 14)
-            background = roundedBackground(Color.rgb(248, 249, 251))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = roundedBackground(FleetVisualTokens.cardColor(index), drawBorder = true)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "${account.displayName} 계정 카드. 탭하여 상세 정보와 작업을 엽니다."
+            setOnClickListener { showAccountDetails(account) }
         }
         card.addView(TextView(this).apply {
             text = account.displayName
-            textSize = 19f
-            setTextColor(Color.rgb(28, 28, 30))
-        }, matchParentWrapContent())
+            textSize = 16f
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(FleetVisualTokens.textColor)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+        }, fixedHeightParams(dp(26)))
         card.addView(TextView(this).apply {
-            text = account.authText
-            setPadding(0, 4, 0, 10)
-        }, matchParentWrapContent())
-        card.addView(TextView(this).apply {
-            text = account.quotaText
-            setTextIsSelectable(false)
-        }, matchParentWrapContent())
-        card.addView(TextView(this).apply {
-            text = account.lastUpdatedText
-            setPadding(0, 8, 0, 8)
-            setTextColor(Color.DKGRAY)
-        }, matchParentWrapContent())
-        account.errorText?.let { error ->
-            card.addView(TextView(this).apply {
-                text = "상태: $error"
-                setTextColor(Color.rgb(156, 54, 54))
-                setPadding(0, 0, 0, 8)
-            }, matchParentWrapContent())
-        }
-        val firstRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        firstRow.addView(Button(this).apply {
-            text = "새로고침"
-            setOnClickListener { refreshAccount(account.profileId) }
-        }, weightedButtonParams())
-        firstRow.addView(Button(this).apply {
-            text = "이름 변경"
-            setOnClickListener { renameAccount(account) }
-        }, weightedButtonParams())
-        card.addView(firstRow, matchParentWrapContent())
+            text = "상태 · ${account.authText}"
+            textSize = 12f
+            setTextColor(FleetVisualTokens.textColor)
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, fixedHeightParams(dp(18)))
+        card.addView(buildQuotaBlock(account.fiveHour), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            0,
+            1f,
+        ))
+        card.addView(buildQuotaBlock(account.weekly), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            0,
+            1f,
+        ))
 
-        val secondRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        secondRow.addView(Button(this).apply {
-            text = if (account.requiresReauthentication) "다시 로그인" else "로그아웃"
-            setOnClickListener {
-                if (account.requiresReauthentication) {
-                    showLoginMethodDialog(account.displayName, account.profileId)
-                } else {
-                    logoutAccount(account)
-                }
-            }
-        }, weightedButtonParams())
-        secondRow.addView(Button(this).apply {
-            text = "계정 제거"
-            setOnClickListener { removeAccount(account) }
-        }, weightedButtonParams())
-        card.addView(secondRow, matchParentWrapContent())
+        val creditPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(4), 0, 0)
+        }
+        creditPanel.addView(TextView(this).apply {
+            text = "Reset Credit · ${account.resetCreditCountText}"
+            textSize = 10f
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(FleetVisualTokens.textColor)
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        creditPanel.addView(TextView(this).apply {
+            text = account.resetCreditExpiryText
+            textSize = 9f
+            setTextColor(FleetVisualTokens.textColor)
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        card.addView(creditPanel, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(28),
+        ))
         return card
     }
+
+    private fun buildQuotaBlock(quota: QuotaUiState): View {
+        val block = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(TextView(this).apply {
+            text = quota.title
+            textSize = 10f
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(FleetVisualTokens.textColor)
+            gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        header.addView(TextView(this).apply {
+            text = quota.remainingText
+            textSize = 10f
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(FleetVisualTokens.textColor)
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        block.addView(header, fixedHeightParams(dp(16)))
+
+        block.addView(QuotaProgressView(this).apply {
+            value = quota.remainingPercent
+            contentDescription = "${quota.title} ${quota.remainingText}"
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(6),
+        ).apply {
+            topMargin = dp(1)
+            bottomMargin = dp(1)
+        })
+        block.addView(TextView(this).apply {
+            text = quota.resetText
+            textSize = 9f
+            setTextColor(FleetVisualTokens.textColor)
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            0,
+            1f,
+        ))
+        return block
+    }
+
+    private fun showAccountDetails(account: AccountUiState) {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+        content.addView(detailText(account.authText))
+        content.addView(detailText(account.lastUpdatedText, FleetVisualTokens.secondaryTextColor))
+        content.addView(detailText(account.fiveHour.detailText))
+        content.addView(detailText(account.weekly.detailText))
+        content.addView(detailText(
+            "Reset Credit · ${account.resetCreditCountText}\n${account.resetCreditExpiryText}",
+        ))
+        account.errorText?.let { error ->
+            content.addView(detailText("상태: $error", FleetVisualTokens.errorTextColor))
+        }
+
+        val firstRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val secondRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val refreshButton = Button(this).apply { text = "새로고침" }
+        val renameButton = Button(this).apply { text = "이름 변경" }
+        val authButton = Button(this).apply {
+            text = if (account.requiresReauthentication) "다시 로그인" else "로그아웃"
+        }
+        val removeButton = Button(this).apply { text = "계정 제거" }
+        firstRow.addView(refreshButton, weightedButtonParams())
+        firstRow.addView(renameButton, weightedButtonParams())
+        secondRow.addView(authButton, weightedButtonParams())
+        secondRow.addView(removeButton, weightedButtonParams())
+        content.addView(firstRow, matchParentWrapContent())
+        content.addView(secondRow, matchParentWrapContent())
+
+        val scroll = ScrollView(this).apply { addView(content) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(account.displayName)
+            .setView(scroll)
+            .setNegativeButton("닫기", null)
+            .create()
+        refreshButton.setOnClickListener {
+            dialog.dismiss()
+            refreshAccount(account.profileId)
+        }
+        renameButton.setOnClickListener {
+            dialog.dismiss()
+            renameAccount(account)
+        }
+        authButton.setOnClickListener {
+            dialog.dismiss()
+            if (account.requiresReauthentication) {
+                showLoginMethodDialog(account.displayName, account.profileId)
+            } else {
+                logoutAccount(account)
+            }
+        }
+        removeButton.setOnClickListener {
+            dialog.dismiss()
+            removeAccount(account)
+        }
+        dialog.show()
+    }
+
+    private fun detailText(text: String, color: Int = FleetVisualTokens.textColor): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = 14f
+            setTextColor(color)
+            setPadding(0, dp(6), 0, dp(6))
+        }
 
     override fun onResume() {
         super.onResume()
@@ -422,10 +589,32 @@ class MainActivity : Activity() {
         tickerJob = null
     }
 
-    private fun roundedBackground(color: Int): GradientDrawable =
+    private fun dp(value: Int): Int =
+        if (value == 0) 0 else max(1, (value * resources.displayMetrics.density).roundToInt())
+
+    private fun fixedHeightParams(height: Int): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height)
+
+    private fun twoColumnCardParams(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(
+            0,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            1f,
+        ).apply {
+            setMargins(dp(4), dp(6), dp(4), dp(6))
+        }
+
+    private fun roundedBackground(
+        color: Int,
+        cornerRadiusDp: Int = 18,
+        drawBorder: Boolean = false,
+    ): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
-            cornerRadius = 18f
+            cornerRadius = dp(cornerRadiusDp).toFloat()
+            if (drawBorder) {
+                setStroke(dp(1), FleetVisualTokens.borderColor)
+            }
         }
 
     private fun matchParentWrapContent(): ViewGroup.LayoutParams =
@@ -436,7 +625,7 @@ class MainActivity : Activity() {
 
     private fun weightedButtonParams(): LinearLayout.LayoutParams =
         LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            setMargins(0, 0, 8, 0)
+            setMargins(0, 0, dp(8), 0)
         }
 
     override fun onDestroy() {
@@ -454,5 +643,77 @@ class MainActivity : Activity() {
         cancelLoginButton = null
         refreshAllButton = null
         super.onDestroy()
+    }
+
+    private companion object {
+        const val NOTIFICATION_PERMISSION_REQUEST_CODE = 0x464C
+    }
+}
+
+private object FleetVisualTokens {
+    val textColor: Int = Color.rgb(28, 28, 30)
+    val secondaryTextColor: Int = Color.rgb(80, 80, 84)
+    val errorTextColor: Int = Color.rgb(156, 54, 54)
+    val borderColor: Int = Color.argb(65, 28, 28, 30)
+    private val cardColors = intArrayOf(
+        Color.rgb(255, 205, 210),
+        Color.rgb(255, 224, 178),
+        Color.rgb(255, 245, 157),
+        Color.rgb(200, 230, 201),
+        Color.rgb(187, 222, 251),
+        Color.rgb(197, 202, 233),
+        Color.rgb(225, 190, 231),
+    )
+
+    fun cardColor(index: Int): Int = cardColors[Math.floorMod(index, cardColors.size)]
+}
+
+private class SquareCardLayout(context: Context) : LinearLayout(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+        val widthSize = MeasureSpec.getSize(widthMeasureSpec)
+        val targetSize = when (widthMode) {
+            MeasureSpec.EXACTLY -> widthSize
+            MeasureSpec.AT_MOST -> widthSize
+            else -> suggestedMinimumWidth + paddingLeft + paddingRight
+        }.coerceAtLeast(1)
+        super.onMeasure(
+            MeasureSpec.makeMeasureSpec(targetSize, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(targetSize, MeasureSpec.EXACTLY),
+        )
+        setMeasuredDimension(targetSize, targetSize)
+    }
+}
+
+private class QuotaProgressView(context: Context) : View(context) {
+    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(45, 0, 0, 0)
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(190, 0, 0, 0)
+    }
+    private val trackBounds = RectF()
+    private val fillBounds = RectF()
+
+    var value: Int? = null
+        set(nextValue) {
+            field = nextValue?.coerceIn(0, 100)
+            invalidate()
+        }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (width <= 0 || height <= 0) return
+        val right = width.toFloat()
+        val bottom = height.toFloat()
+        val radius = bottom / 2f
+        trackBounds.set(0f, 0f, right, bottom)
+        canvas.drawRoundRect(trackBounds, radius, radius, trackPaint)
+
+        val percent = value ?: return
+        if (percent <= 0) return
+        val fillWidth = max(1f, right * (percent / 100f))
+        fillBounds.set(0f, 0f, fillWidth, bottom)
+        canvas.drawRoundRect(fillBounds, radius, radius, fillPaint)
     }
 }

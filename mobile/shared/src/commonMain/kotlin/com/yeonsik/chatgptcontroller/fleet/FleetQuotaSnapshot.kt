@@ -50,4 +50,5 @@ public data class FleetQuotaSnapshot(
     public val fiveHour: FleetQuotaWindow?,
     public val weekly: FleetQuotaWindow?,
     public val resetCredits: FleetResetCredits?,
+    public val planType: String? = null,
 )

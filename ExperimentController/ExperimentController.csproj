@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../YeonsikPresence/YeonsikPresence.csproj" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.7" />
+    <InternalsVisibleTo Include="ExperimentController.Tests" />
+    <Content Update="wwwroot/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Adapters/Write-ClaudeUsage.ps1" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

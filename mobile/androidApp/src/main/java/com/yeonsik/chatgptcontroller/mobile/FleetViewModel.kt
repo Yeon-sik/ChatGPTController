@@ -10,10 +10,14 @@ import com.yeonsik.chatgptcontroller.fleet.MobileFleetRuntime
 import com.yeonsik.chatgptcontroller.fleet.MobileFleetSnapshot
 import com.yeonsik.chatgptcontroller.fleet.QuotaResetTimingState
 import com.yeonsik.chatgptcontroller.fleet.currentUnixSeconds
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -224,10 +228,22 @@ data class AccountUiState(
     val profileId: String,
     val displayName: String,
     val authText: String,
-    val quotaText: String,
+    val fiveHour: QuotaUiState,
+    val weekly: QuotaUiState,
+    val resetCreditCountText: String,
+    val resetCreditExpiryText: String,
     val lastUpdatedText: String,
     val errorText: String?,
     val requiresReauthentication: Boolean,
+)
+
+data class QuotaUiState(
+    val title: String,
+    val usedText: String,
+    val remainingText: String,
+    val remainingPercent: Int?,
+    val resetText: String,
+    val detailText: String,
 )
 
 data class PendingLoginUiState(
@@ -261,7 +277,10 @@ private class FleetPresentationFormatter {
         profileId = account.profileId,
         displayName = account.displayName,
         authText = formatAuthState(account),
-        quotaText = formatQuota(account.snapshot, account.isStale),
+        fiveHour = formatWindow("5시간 한도", account.snapshot?.fiveHour, account.isStale),
+        weekly = formatWindow("7일 한도", account.snapshot?.weekly, account.isStale),
+        resetCreditCountText = formatCreditCount(account.snapshot?.resetCredits, account.isStale),
+        resetCreditExpiryText = formatNearestCreditExpiry(account.snapshot?.resetCredits, account.isStale),
         lastUpdatedText = formatLastUpdated(account),
         errorText = account.error?.safeMessage,
         requiresReauthentication = account.authState == MobileFleetAuthState.AuthenticationRequired ||
@@ -282,30 +301,62 @@ private class FleetPresentationFormatter {
         MobileFleetAuthState.StorageFailure -> "보안 저장소 오류"
     }
 
-    private fun formatQuota(snapshot: FleetQuotaSnapshot?, stale: Boolean): String {
-        if (snapshot == null) return "5시간: 정보 없음\n주간: 정보 없음\nreset credit: 정보 없음"
-        val suffix = if (stale) " (마지막 확인)" else ""
-        val creditCount = snapshot.resetCredits?.availableCount?.toString() ?: "정보 없음"
-        val creditExpiry = snapshot.resetCredits?.credits
-            ?.firstNotNullOfOrNull { it.expiresAt }
-            ?.let { " · 가까운 만료 $it" }
-            ?: ""
-        return formatWindow("5시간", snapshot.fiveHour, suffix) + "\n" +
-            formatWindow("주간", snapshot.weekly, suffix) + "\n" +
-            "reset credit: $creditCount$creditExpiry"
+    private fun formatCreditCount(
+        credits: com.yeonsik.chatgptcontroller.fleet.FleetResetCredits?,
+        stale: Boolean,
+    ): String {
+        val count = credits?.availableCount
+        if (count == null) return if (stale) "마지막 확인 개수 —" else "남은 개수 —"
+        return if (stale) "마지막 확인 ${count}개" else "남은 ${count}개"
     }
 
-    private fun formatWindow(label: String, window: FleetQuotaWindow?, suffix: String): String {
-        if (window == null) return "$label: 정보 없음$suffix"
-        val used = window.usedPercent?.let(::formatPercent) ?: "정보 없음"
-        val remaining = window.remainingPercent?.let(::formatPercent) ?: "정보 없음"
-        val resetAt = window.resetsAtUnixSeconds
-        val reset = when {
-            window.resetTimingState == QuotaResetTimingState.NotStartedUnknown -> "reset 미확정"
-            resetAt == null -> "reset 시각 없음"
-            else -> "reset ${formatCountdown(resetAt)}"
+    private fun formatNearestCreditExpiry(
+        credits: com.yeonsik.chatgptcontroller.fleet.FleetResetCredits?,
+        stale: Boolean,
+    ): String {
+        val expiry = credits?.credits
+            ?.mapNotNull { credit -> credit.expiresAt?.let(::parseTimestamp) }
+            ?.minOrNull()
+            ?: return "만료 시각 없음"
+        val prefix = if (stale) "이전 만료" else "가까운 만료"
+        return "$prefix ${formatTimestamp(expiry)}"
+    }
+
+    private fun formatWindow(
+        label: String,
+        window: FleetQuotaWindow?,
+        stale: Boolean,
+    ): QuotaUiState {
+        val usedValue = window?.usedPercent
+        val remainingValue = window?.remainingPercent
+        val observedPrefix = if (stale) "마지막 확인 " else ""
+        val used = usedValue?.let(::formatPercent) ?: "—"
+        val remaining = remainingValue?.let(::formatPercent) ?: "—"
+        val reset = formatCardReset(window, stale)
+        return QuotaUiState(
+            title = label,
+            usedText = used,
+            remainingText = "${observedPrefix}잔여 $remaining",
+            remainingPercent = remainingValue?.roundToInt()?.coerceIn(0, 100),
+            resetText = reset,
+            detailText = "${observedPrefix}사용률 $used  ·  ${observedPrefix}잔여율 $remaining\n$reset",
+        )
+    }
+
+    private fun formatCardReset(window: FleetQuotaWindow?, stale: Boolean): String {
+        if (window == null) return "리셋 —"
+        if (window.resetTimingState == QuotaResetTimingState.NotStartedUnknown) {
+            return "리셋 미확정"
         }
-        return "$label: 잔여 $remaining · 사용 $used · $reset$suffix"
+        val resetAt = window.resetsAtUnixSeconds ?: return "리셋 시각 없음"
+        if (stale) {
+            return if (resetAt <= currentUnixSeconds()) {
+                "예정 시각 경과 · 현재 미확인"
+            } else {
+                "이전 예정 ${formatTimestamp(resetAt)}"
+            }
+        }
+        return "리셋 ${formatTimestamp(resetAt)}"
     }
 
     private fun formatLastUpdated(account: MobileFleetAccount): String {
@@ -313,6 +364,16 @@ private class FleetPresentationFormatter {
         val refresh = account.lastSuccessfulRefreshAtUnixSeconds?.let(::formatTimestamp) ?: "없음"
         return "마지막 조회 $query · 마지막 인증 갱신 $refresh"
     }
+
+    private fun formatTimestamp(value: Instant): String = dateFormatter.format(value)
+
+    private fun formatTimestamp(unixSeconds: Long): String =
+        formatTimestamp(Instant.ofEpochSecond(unixSeconds))
+
+    private fun parseTimestamp(raw: String): Instant? =
+        runCatching { Instant.parse(raw) }.getOrElse {
+            runCatching { OffsetDateTime.parse(raw).toInstant() }.getOrNull()
+        }
 
     private fun formatCountdown(target: Long): String {
         val seconds = target - currentUnixSeconds()
@@ -329,9 +390,6 @@ private class FleetPresentationFormatter {
         }
     }
 
-    private fun formatTimestamp(unixSeconds: Long): String =
-        dateFormatter.format(Instant.ofEpochSecond(unixSeconds))
-
     private fun formatPercent(value: Double): String =
-        "%.1f".format(Locale.US, value) + "%"
+        DecimalFormat("0.#", DecimalFormatSymbols(Locale.US)).format(value) + "%"
 }
