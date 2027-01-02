@@ -238,7 +238,7 @@ internal static class AccountFleetPresentation
 
     public static string FormatKst(DateTimeOffset value) =>
         TimeZoneInfo.ConvertTime(value, KoreaTimeZone)
-            .ToString("yy.MM.dd HH:mm", CultureInfo.CurrentCulture) +
+            .ToString("MM/dd HH:mm:ss", CultureInfo.CurrentCulture) +
         " (KST)";
 
     public static string FormatCountdown(

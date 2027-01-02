@@ -3372,7 +3372,7 @@ var staleFutureResetRendered = await StaTest.RunAsync(() =>
         .ToArray();
     var expectedReset = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
         resetAt,
-        "Korea Standard Time").ToString("yy.MM.dd HH:mm");
+        "Korea Standard Time").ToString("MM/dd HH:mm:ss");
     return labels.Any(label => label.Contains(
                $"이전 예정 {expectedReset} (KST)",
                StringComparison.Ordinal)) &&
@@ -3652,10 +3652,10 @@ var fleetDetailContract = await StaTest.RunAsync(() =>
         .ToArray();
     var firstExpiryKst = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
         firstExpiry,
-        "Korea Standard Time").ToString("yy.MM.dd HH:mm");
+        "Korea Standard Time").ToString("MM/dd HH:mm:ss");
     var secondExpiryKst = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
         secondExpiry,
-        "Korea Standard Time").ToString("yy.MM.dd HH:mm");
+        "Korea Standard Time").ToString("MM/dd HH:mm:ss");
     var cardShowsNearestExpiryOnly =
         cardLabels.Any(label => label.Contains(firstExpiryKst, StringComparison.Ordinal)) &&
         cardLabels.All(label => !label.Contains(secondExpiryKst, StringComparison.Ordinal));
@@ -3897,7 +3897,7 @@ var uiContract = await StaTest.RunAsync(() =>
     var expectedNearestExpiry = DateTimeOffset
         .FromUnixTimeSeconds(1785537254)
         .ToLocalTime()
-        .ToString("yyyy-MM-dd HH:mm:ss");
+        .ToString("MM/dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
 
     var failedFilter = filterButtons.Single(button => Equals(button.Tag, "failed"));
     failedFilter.PerformClick();

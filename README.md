@@ -10,6 +10,7 @@ Windows 10/11 x64용 개인 Codex 관제탑 겸 Discord Rich Presence 도구입�
 
 ## 프로젝트 문서
 
+- [iPhone 계정 한도 앱과 위젯](mobile/iosApp/README.md) · iOS 16 이상, 단독 조회 기본, 노트북 연결 선택, 무서명 패키지 빌드 확인
 - [GPT Controller 실험 노트북 설치와 실행](docs/experiment-setup.md) · Windows x64, 기본 TEST, 관리자 1명
 - [관제 아키텍처와 복구](docs/experiment-architecture.md) · [원격 접속](docs/experiment-remote.md) · [AI 연동 범위](docs/experiment-agents.md) · [공개 지갑과 장부](docs/experiment-finance.md) · [녹화와 Drive](docs/experiment-archive.md)
 - [Project Intro](docs/Project_Intro.md): 문제, 사용자 가치, 핵심 기능과 현재 검증 상태

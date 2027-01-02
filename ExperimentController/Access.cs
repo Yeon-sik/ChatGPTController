@@ -10,6 +10,8 @@ public sealed class Settings
     public int Port { get; }
     public string? Remote { get; }
     public bool Test { get; }
+    internal string? IOSReadKey { get; }
+    internal bool IncludeIOSFleet { get; }
 
     public Settings(string? installedPassword = null)
     {
@@ -35,6 +37,14 @@ public sealed class Settings
                 uri.IsLoopback || uri.GetLeftPart(UriPartial.Authority) != origin || uri.UserInfo.Length != 0)
                 throw new InvalidOperationException("EXP_REMOTE_ORIGIN must be an exact HTTPS origin without path or trailing slash.");
             Remote = origin;
+        }
+        if (!Test && Env("IOS_READ_KEY") is string key)
+        {
+            if (Remote is null || key.Length is < 32 or > 128 || key == Password ||
+                !key.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') || key.Distinct().Count() < 12)
+                throw new InvalidOperationException("iOS requires EXP_REMOTE_ORIGIN and an independent random 32-128 character URL-safe EXP_IOS_READ_KEY.");
+            IOSReadKey = key;
+            IncludeIOSFleet = Env("IOS_INCLUDE_FLEET") == "1";
         }
     }
 }
@@ -79,6 +89,30 @@ public sealed class Access(Settings settings)
             ctx.Response.StatusCode = 403;
             return;
         }
+        // The native client has a separate two-route scope. It never consumes or issues web sessions.
+        if (request.Path.StartsWithSegments("/api/ios"))
+        {
+            var target = (HttpMethods.IsGet(request.Method) && request.Path.Value == "/api/ios/fleet") ||
+                         (post && request.Path.Value == "/api/ios/fleet/refresh");
+            if (!target || settings.IOSReadKey is null) { ctx.Response.StatusCode = 404; return; }
+            // Kestrel is loopback-only. Serve terminates HTTPS and preserves the original Host.
+            if (local || origin != settings.Remote || request.QueryString.HasValue ||
+                request.Headers.ContainsKey("Cookie") ||
+                (request.Headers.TryGetValue("X-Forwarded-Proto", out var proto) && proto != "https"))
+            {
+                ctx.Response.StatusCode = 403;
+                return;
+            }
+            var authorization = request.Headers.Authorization;
+            if (authorization.Count != 1 || !Equal(authorization[0], "Bearer " + settings.IOSReadKey))
+            {
+                ctx.Response.StatusCode = 401;
+                return;
+            }
+            await next(ctx);
+            return;
+        }
+        if (request.Headers.ContainsKey("Authorization")) { ctx.Response.StatusCode = 403; return; }
         var now = DateTimeOffset.UtcNow;
         var key = request.Cookies[Cookie] ?? "";
         var options = new CookieOptions { HttpOnly = true, Secure = !local, SameSite = SameSiteMode.Strict, Path = "/api" };
