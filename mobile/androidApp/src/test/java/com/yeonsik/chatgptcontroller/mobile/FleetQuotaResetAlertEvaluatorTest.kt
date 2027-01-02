@@ -42,22 +42,22 @@ class FleetQuotaResetAlertEvaluatorTest {
     }
 
     @Test
-    fun staleSnapshotsAndPartiallyUsedCyclesNeverAlert() {
+    fun staleSnapshotsAndPreviouslyObservedCyclesNeverAlert() {
         val staleDecision = FleetQuotaResetAlertEvaluator.evaluate(
             account(fiveHourResetAt = 38_000L, fiveHourUsedPercent = 0.0, isStale = true),
             previouslyObservedFiveHourResetAtUnixSeconds = 20_000L,
             nowUnixSeconds = 20_000L,
         )
-        val usedDecision = FleetQuotaResetAlertEvaluator.evaluate(
+        val repeatedDecision = FleetQuotaResetAlertEvaluator.evaluate(
             account(fiveHourResetAt = 38_000L, fiveHourUsedPercent = 12.0),
-            previouslyObservedFiveHourResetAtUnixSeconds = 20_000L,
+            previouslyObservedFiveHourResetAtUnixSeconds = 38_000L,
             nowUnixSeconds = 20_000L,
         )
 
         assertNull(staleDecision.alert)
         assertNull(staleDecision.observedFiveHourResetAtUnixSeconds)
-        assertNull(usedDecision.alert)
-        assertEquals(38_000L, usedDecision.observedFiveHourResetAtUnixSeconds)
+        assertNull(repeatedDecision.alert)
+        assertEquals(38_000L, repeatedDecision.observedFiveHourResetAtUnixSeconds)
     }
 
     private fun account(
